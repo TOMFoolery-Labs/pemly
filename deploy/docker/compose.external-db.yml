@@ -7,16 +7,14 @@
 # Enable with bootstrap.sh --external-db, which writes
 # COMPOSE_FILE=compose.yml:compose.external-db.yml into .env.
 #
-# Requires Docker Compose v2.24+ for the !reset / !override tags.
+# Requires Docker Compose v2.24+ for the !reset tag.
 
 services:
   db: !reset null
 
   app:
     # Without this, app would still wait for the (now absent) db service.
-    depends_on: !override
-      cfssl:
-        condition: service_healthy
+    depends_on: !reset null
 
 volumes:
   pemly_pgdata: !reset null

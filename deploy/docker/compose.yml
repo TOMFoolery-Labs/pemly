@@ -64,11 +64,6 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-pemly}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-pemly}}
       DJANGO_ALLOWED_HOSTS: ${PEMLY_DOMAIN},localhost,127.0.0.1,app
       CSRF_TRUSTED_ORIGINS: https://${PEMLY_DOMAIN}
-      # CFSSL is its own container; the app must never spawn one.
-      CFSSL_AUTO_START: "false"
-      CFSSL_API_URL: http://cfssl:8888
-      CFSSL_HOST: cfssl
-      CFSSL_PORT: "8888"
       # Traefik always terminates TLS, so the app can trust X-Forwarded-Proto and
       # keep SECURE_SSL_REDIRECT on without risking a redirect loop.
       USE_X_FORWARDED_PROTO: "true"
@@ -83,8 +78,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      cfssl:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/healthz', timeout=5).status == 200 else 1)"]
       interval: 30s
@@ -93,26 +86,6 @@ services:
       start_period: 60s
     networks:
       - edge
-      - internal
-
-  cfssl:
-    image: ${PEMLY_IMAGE:-ghcr.io/tomfoolery-labs/pemly:latest}
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile
-    restart: unless-stopped
-    # Bypass the app entrypoint (which runs migrations) and run the binary that is
-    # already baked into the image.
-    entrypoint: ["cfssl"]
-    command: ["serve", "-address", "0.0.0.0", "-port", "8888"]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8888/api/v1/cfssl/health', timeout=5).status == 200 else 1)"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    # Never reachable from outside the compose network.
-    networks:
       - internal
 
   db:

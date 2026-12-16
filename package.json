@@ -1,7 +1,7 @@
 {
   "name": "pemly",
   "version": "1.0.0",
-  "description": "Certificate Manager powered by CFSSL",
+  "description": "Private certificate authority and certificate manager",
   "scripts": {
     "tailwind:build": "tailwindcss -i ./static/css/input.css -o ./static/css/output.css",
     "tailwind:watch": "tailwindcss -i ./static/css/input.css -o ./static/css/output.css --watch",

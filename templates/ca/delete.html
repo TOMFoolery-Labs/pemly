@@ -29,7 +29,11 @@
         <div class="text-sm text-red-700 mt-1">
           <p>Deleting this CA will:</p>
           <ul class="list-disc ml-5 mt-2 space-y-1">
+            {% if ca.has_external_key %}
+            <li>Permanently remove the CA certificate. Its private key stays in {{ ca.get_key_backend_display }}; remove it there yourself</li>
+            {% else %}
             <li>Permanently remove the CA certificate and private key</li>
+            {% endif %}
             <li>Delete all certificates issued by this CA</li>
             <li>Delete all pending certificate requests for this CA</li>
             <li>Break any services relying on certificates from this CA</li>

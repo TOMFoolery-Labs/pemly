@@ -25,7 +25,7 @@
 #   -h, --help            Show this help
 #
 # Everything Pemly needs to run lives in containers, so this script does not
-# install Python, Node, PostgreSQL, nginx, certbot or CFSSL on the host.
+# install Python, Node, PostgreSQL, nginx or certbot on the host.
 # =============================================================================
 set -euo pipefail
 

@@ -1,8 +1,5 @@
 #!/bin/bash
 # Entrypoint for the Pemly app container.
-#
-# Only the `app` service uses this; the `cfssl` service overrides the entrypoint so
-# that it does not also try to run migrations.
 set -euo pipefail
 
 log() { echo "[pemly-entrypoint] $*"; }

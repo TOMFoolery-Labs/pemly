@@ -2,7 +2,7 @@
 Regression tests for view-level authorization.
 
 These lock in the access-control fixes for previously under-protected views:
-- Application settings / CFSSL control (Admin+ only)
+- Application settings (Admin+ only)
 - Backup & restore (Super Admin only)
 - Intermediate-CA CSR/import and OCSP config (Admin+ only)
 - Certificate detail/download object scoping and private-key gating
@@ -25,7 +25,7 @@ from tests.factories import (
 
 
 # ---------------------------------------------------------------------------
-# Application settings & CFSSL control: Administrators and Super Admins only
+# Application settings: Administrators and Super Admins only
 # ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
@@ -44,32 +44,6 @@ class TestSettingsAuthorization:
             assert response.status_code == 200
         else:
             assert response.status_code == 403
-
-    @pytest.mark.parametrize('factory,allowed', [
-        (AdministratorUserFactory, True),
-        (CertificateRequesterUserFactory, False),
-        (AuditorUserFactory, False),
-    ])
-    def test_cfssl_action_access(self, client, factory, allowed):
-        client.force_login(factory())
-        response = client.post(reverse('core:cfssl_action'), {'action': 'status'})
-        # Allowed users get a redirect back to settings; others are forbidden.
-        assert (response.status_code == 403) == (not allowed)
-
-    def test_requester_cannot_write_cfssl_binary_path(self, client):
-        """A non-admin must not be able to change the CFSSL binary path (RCE vector)."""
-        from core.models import AppSettings
-
-        client.force_login(CertificateRequesterUserFactory())
-        response = client.post(reverse('core:settings'), {
-            'cfssl_binary_path': '/tmp/evil',
-            'cfssl_host': '0.0.0.0',
-            'cfssl_port': '8888',
-            'email_backend': 'smtp',
-            'smtp_port': '587',
-        })
-        assert response.status_code == 403
-        assert AppSettings.get().cfssl_binary_path == ''
 
 
 # ---------------------------------------------------------------------------

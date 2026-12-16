@@ -62,6 +62,15 @@
             <dt class="text-sm font-medium text-slate-500">Serial Number</dt>
             <dd class="mt-1 text-sm text-slate-900 font-mono break-all">{{ ca.serial_number|default:"N/A" }}</dd>
           </div>
+          {% if ca.has_external_key %}
+          <div class="sm:col-span-2">
+            <dt class="text-sm font-medium text-slate-500">Key Storage</dt>
+            <dd class="mt-1 text-sm text-slate-900">
+              {{ ca.get_key_backend_display }}
+              <span class="block font-mono break-all text-slate-500">{{ ca.key_reference }}</span>
+            </dd>
+          </div>
+          {% endif %}
           <div>
             <dt class="text-sm font-medium text-slate-500">Valid From</dt>
             <dd class="mt-1 text-sm text-slate-900">{{ ca.not_before|date:"M d, Y H:i" }}</dd>
@@ -287,7 +296,7 @@
     </div>
 
     <!-- Air-Gap Section -->
-    {% if ca.has_private_key and can_manage_cas %}
+    {% if ca.has_exportable_key and can_manage_cas %}
     <div class="card">
       <div class="card-header">
         <h3 class="text-lg font-medium text-slate-900">Security</h3>

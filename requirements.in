@@ -14,11 +14,14 @@ psycopg[binary]>=3.1.0
 # Environment
 python-dotenv>=1.0.0
 
-# HTTP client for CFSSL API and the Mailgun backend
+# HTTP client for the Mailgun email backend
 requests>=2.31.0
 
-# Encryption for private keys and stored credentials
-cryptography>=41.0.0
+# Certificate signing, and encryption of stored keys and credentials
+cryptography>=42.0.0
+
+# CA keys in an HSM. AWS KMS uses boto3, below.
+python-pkcs11>=0.8.0
 
 # REST API
 djangorestframework>=3.14.0

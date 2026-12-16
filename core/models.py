@@ -57,13 +57,29 @@ class CAStatus(models.TextChoices):
     EXPIRED = 'expired', 'Expired'
 
 
+class KeyBackendType(models.TextChoices):
+    """Where a CA's private key is held."""
+    DATABASE = 'database', 'Pemly database (encrypted)'
+    PKCS11 = 'pkcs11', 'HSM (PKCS#11)'
+    AWS_KMS = 'aws_kms', 'AWS KMS'
+
+
+class CertificateAuthorityQuerySet(models.QuerySet):
+    def with_private_key(self):
+        """CAs whose key is reachable: stored here, or held in an HSM or KMS."""
+        return self.exclude(private_key_pem_encrypted='', key_reference='')
+
+
 class CertificateAuthority(models.Model):
     """
     Certificate Authority for signing certificates.
 
     Supports hierarchical CA structure: Root CA → Intermediate CA(s) → Certificates.
-    Private key is encrypted at rest using Fernet.
+    The private key is either encrypted at rest here using Fernet, or held in an
+    external store (HSM or KMS) that signs on request; see core.signing.
     """
+    objects = CertificateAuthorityQuerySet.as_manager()
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255, help_text="Friendly name for this CA")
     common_name = models.CharField(max_length=255)
@@ -110,6 +126,17 @@ class CertificateAuthority(models.Model):
         help_text="Key size in bits (RSA: 2048, 4096; ECDSA: 256, 384)"
     )
     validity_years = models.IntegerField(default=10)
+    key_backend = models.CharField(
+        max_length=20,
+        choices=KeyBackendType.choices,
+        default=KeyBackendType.DATABASE,
+        help_text="Where the private key is held"
+    )
+    key_reference = models.CharField(
+        max_length=2048,
+        blank=True,
+        help_text="Identifies the key in an external store (HSM key ID or KMS key ARN)"
+    )
 
     # Certificate data
     certificate_pem = models.TextField(blank=True)
@@ -258,14 +285,58 @@ class CertificateAuthority(models.Model):
         """Check if this CA can sign certificates."""
         return (
             self.status == CAStatus.ACTIVE and
-            bool(self.private_key_pem_encrypted) and
+            self.has_private_key and
             not self.is_expired
         )
 
     @property
+    def has_external_key(self) -> bool:
+        """Check if the private key is held in an HSM or KMS."""
+        return self.key_backend != KeyBackendType.DATABASE
+
+    @property
     def has_private_key(self) -> bool:
-        """Check if private key is available."""
+        """Check if there is a private key to sign with, wherever it is held."""
+        if self.has_external_key:
+            return bool(self.key_reference)
         return bool(self.private_key_pem_encrypted)
+
+    @property
+    def has_exportable_key(self) -> bool:
+        """Check if the private key can be exported or removed for air-gapping."""
+        return not self.has_external_key and bool(self.private_key_pem_encrypted)
+
+    def attach_key(self, ca_key) -> None:
+        """Record a core.signing.CAKey as this CA's private key."""
+        self.key_backend = ca_key.backend
+        self.key_reference = ca_key.reference
+        self.key_algorithm, self.key_size = ca_key.spec
+        if ca_key.pem:
+            self.set_private_key(ca_key.pem)
+
+    def signing_key(self):
+        """
+        Return a private key object to sign with.
+
+        For external keys this signs remotely; the key itself is never loaded.
+        """
+        from core.signing import SigningError, get_backend
+
+        if self.has_external_key:
+            from cryptography import x509
+            # A CA still waiting for its certificate has only a CSR to read from.
+            if self.certificate_pem:
+                public_key = x509.load_pem_x509_certificate(self.certificate_pem.encode()).public_key()
+            else:
+                public_key = x509.load_pem_x509_csr(self.csr_pem.encode()).public_key()
+            return get_backend(self.key_backend).private_key(self.key_reference, public_key)
+
+        if not self.private_key_pem_encrypted:
+            raise SigningError(f"CA '{self.name}' has no private key")
+        try:
+            return serialization.load_pem_private_key(self.get_private_key().encode(), password=None)
+        except Exception as exc:
+            raise SigningError(f"Could not load the private key for CA '{self.name}': {type(exc).__name__}")
 
     @property
     def depth(self) -> int:
@@ -300,6 +371,8 @@ class CertificateAuthority(models.Model):
         Raises:
             ValueError: If no private key exists
         """
+        if self.has_external_key:
+            raise ValueError("The private key is held in an HSM or KMS; disable it there instead")
         if not self.private_key_pem_encrypted:
             raise ValueError("No private key to remove")
 
@@ -373,17 +446,12 @@ class CertificateAuthority(models.Model):
             return
 
         from cryptography import x509
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        from core.signing.base import signing_hash
         from datetime import datetime, timedelta
         import datetime as dt
 
-        # Load CA certificate and private key
         ca_cert = x509.load_pem_x509_certificate(self.certificate_pem.encode())
-        ca_key = load_pem_private_key(
-            self.get_private_key().encode(),
-            password=None
-        )
+        ca_key = self.signing_key()
 
         # Build CRL
         now = datetime.now(dt.timezone.utc)
@@ -416,7 +484,7 @@ class CertificateAuthority(models.Model):
                 continue
 
         # Sign the CRL
-        crl = builder.sign(ca_key, hashes.SHA256())
+        crl = builder.sign(ca_key, signing_hash(ca_key.public_key()))
 
         # Store in both formats
         self.crl_pem = crl.public_bytes(serialization.Encoding.PEM).decode()
@@ -882,26 +950,6 @@ class AppSettings(models.Model):
     Singleton model - only one instance should exist.
     These settings override environment variables when set.
     """
-
-    # CFSSL Settings
-    cfssl_auto_start = models.BooleanField(
-        default=True,
-        help_text="Automatically start CFSSL when the application starts"
-    )
-    cfssl_binary_path = models.CharField(
-        max_length=500,
-        blank=True,
-        help_text="Path to CFSSL binary (leave empty for auto-detection)"
-    )
-    cfssl_host = models.CharField(
-        max_length=255,
-        default='localhost',
-        help_text="Host for CFSSL to bind to"
-    )
-    cfssl_port = models.PositiveIntegerField(
-        default=8888,
-        help_text="Port for CFSSL to listen on"
-    )
 
     # Email Configuration
     email_enabled = models.BooleanField(

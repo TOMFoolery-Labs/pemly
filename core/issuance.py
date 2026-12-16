@@ -1,19 +1,13 @@
 """
-Helper functions for certificate issuance using CFSSL.
-
-Provides a simplified interface to CFSSL for issuing certificates from CSRs.
+Issuing certificates for approved requests.
 """
 
-import logging
-from datetime import timezone
+from datetime import timedelta, timezone
 
 from cryptography import x509
-from cryptography.hazmat.backends import default_backend
 
-from core.services.cfssl import CFSSLClient
 from core.models import CertificateType
-
-logger = logging.getLogger(__name__)
+from core.signing import issuer
 
 
 def issue_certificate_from_csr(ca, csr_pem, cert_type=CertificateType.SERVER_TLS, validity_days=365):
@@ -35,19 +29,13 @@ def issue_certificate_from_csr(ca, csr_pem, cert_type=CertificateType.SERVER_TLS
 
     Raises:
         ValueError: If CA cannot sign or CSR is invalid
-        Exception: If CFSSL signing fails
+        SigningError: If the CSR is invalid or signing fails
     """
     # Verify CA can sign
     if not ca.can_sign:
         raise ValueError(f"CA '{ca.name}' cannot sign certificates (may be expired or air-gapped)")
 
-    # Get CA private key
-    try:
-        ca_key = ca.get_private_key()
-    except Exception as e:
-        raise ValueError(f"Failed to decrypt CA private key: {e}")
-
-    # Map certificate type to CFSSL profile
+    # Map certificate type to signing profile
     profile_map = {
         CertificateType.SERVER_TLS: 'server_tls',
         CertificateType.CLIENT_AUTH: 'client_auth',
@@ -57,26 +45,14 @@ def issue_certificate_from_csr(ca, csr_pem, cert_type=CertificateType.SERVER_TLS
     }
     profile = profile_map.get(cert_type, 'default')
 
-    # Calculate expiry in hours for CFSSL
-    expiry = f"{validity_days * 24}h"
-
-    # Get OCSP URL if configured
-    ocsp_url = ca.ocsp_responder_url if ca.has_ocsp_responder else None
-
-    # Sign the CSR using CFSSL
-    cfssl = CFSSLClient()
-    result = cfssl.sign(
-        csr=csr_pem,
-        ca_cert=ca.certificate_pem,
-        ca_key=ca_key,
+    cert_pem = issuer.sign_csr(
+        ca,
+        csr_pem,
         profile=profile,
-        expiry=expiry,
-        ocsp_url=ocsp_url
+        validity=timedelta(days=validity_days),
+        ocsp_url=ca.ocsp_responder_url if ca.has_ocsp_responder else None,
     )
-
-    # Parse the issued certificate to extract metadata
-    cert_pem = result['certificate']
-    cert = x509.load_pem_x509_certificate(cert_pem.encode(), default_backend())
+    cert = x509.load_pem_x509_certificate(cert_pem.encode())
 
     # Extract serial number and validity dates
     serial_number = format(cert.serial_number, 'x').upper()

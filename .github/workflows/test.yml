@@ -41,8 +41,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install --require-hashes -r requirements-dev.txt
 
+      # The HSM tests run against SoftHSM; naming the module here is what stops them
+      # from being skipped.
+      - name: Install SoftHSM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends softhsm2
+
       - name: Run tests with coverage
         env:
+          PEMLY_TEST_PKCS11_MODULE: /usr/lib/softhsm/libsofthsm2.so
           DJANGO_SETTINGS_MODULE: pkife.settings.testing
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/pemly_test
           DJANGO_SECRET_KEY: test-secret-key-for-ci

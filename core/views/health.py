@@ -2,9 +2,9 @@
 Liveness/readiness endpoint for container orchestration.
 
 Deliberately unauthenticated and cheap: it is polled by the container runtime every
-few seconds. The database is the only hard requirement — CFSSL runs as its own
-container with its own health check, and the web UI remains usable while it is down,
-so its state is reported but does not fail the check.
+few seconds. The database is the only requirement. An HSM or KMS is
+deliberately not probed from here: it would be contacted every few seconds, and the web
+UI is still usable while one is unreachable. The settings page shows their status.
 """
 
 import logging
@@ -27,14 +27,6 @@ def _database_ok() -> bool:
         return False
 
 
-def _cfssl_ok() -> bool:
-    try:
-        from core.services.cfssl import CFSSLClient
-        return CFSSLClient().health_check()
-    except Exception:
-        return False
-
-
 @never_cache
 def healthz(request):
     """Return 200 when the app can serve traffic, 503 otherwise."""
@@ -42,6 +34,5 @@ def healthz(request):
     payload = {
         'status': 'ok' if database else 'error',
         'database': 'ok' if database else 'error',
-        'cfssl': 'ok' if _cfssl_ok() else 'unavailable',
     }
     return JsonResponse(payload, status=200 if database else 503)

@@ -38,7 +38,6 @@ class Command(BaseCommand):
                 '  - SQLite database\n'
                 '  - All CA certificates and keys\n'
                 '  - All issued certificates\n'
-                '  - CFSSL data\n'
             ))
             confirm = input('Are you sure you want to continue? [y/N] ')
             if confirm.lower() != 'y':
@@ -57,7 +56,6 @@ class Command(BaseCommand):
         storage_dirs = [
             base_dir / 'storage' / 'ca',
             base_dir / 'storage' / 'certificates',
-            base_dir / 'storage' / 'cfssl',
         ]
 
         for storage_dir in storage_dirs:

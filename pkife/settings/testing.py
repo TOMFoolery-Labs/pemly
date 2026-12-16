@@ -24,10 +24,9 @@ PASSWORD_HASHERS = [
 # Test encryption key (32 bytes base64-encoded for Fernet)
 ENCRYPTION_KEY = 'dGVzdGluZ2VuY3J5cHRpb25rZXkxMjM0NTY3ODkwMTI='
 
-# Disable CFSSL auto-start during tests
-CFSSL_AUTO_START = False
-CFSSL_API_URL = 'http://localhost:8888'
-CFSSL_AUTH_KEY = ''
+# Never reach for a developer's real HSM or KMS from the test suite
+PKCS11_MODULE = PKCS11_TOKEN_LABEL = PKCS11_PIN = PKCS11_PIN_FILE = ''
+AWS_KMS_REGION = AWS_KMS_ENDPOINT_URL = ''
 
 # Disable browser reload middleware
 MIDDLEWARE = [m for m in MIDDLEWARE if 'BrowserReload' not in m]  # noqa: F405
