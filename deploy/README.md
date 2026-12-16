@@ -251,6 +251,28 @@ working; certificate issuance does not.
 public resolvers Traefik queries. Check `PEMLY_ACME_DNS_RESOLVERS`, and confirm
 your provider credentials have write access to the zone.
 
+**ACME fails with `zone could not be found`** - either the provider credentials
+do not cover the zone, or the network is redirecting outbound port 53 to an
+internal resolver, so Traefik sees the internal zone instead of the public one.
+To tell which, ask a public resolver about the internal zone:
+
+```bash
+dig @1.1.1.1 internal.example.com SOA
+```
+
+If your internal DNS server's name comes back, queries are being redirected.
+Either exempt this host from the redirect (UDP and TCP), or set these in `.env`
+to use resolvers on other ports:
+
+```bash
+PEMLY_ACME_DNS_RESOLVERS=9.9.9.9:9953,208.67.222.222:5353
+PEMLY_ACME_DNS_SKIP_AUTHORITATIVE_CHECK=true
+```
+
+Then run `docker compose up -d`. The second setting is needed because Traefik
+otherwise looks for the challenge record on the zone's own nameservers, which is
+always port 53. With it set, Traefik looks on the resolvers above instead.
+
 **Checking what is actually served:**
 
 ```bash

@@ -51,6 +51,13 @@ services:
       # host's resolver, which on an internal network often serves a split-horizon
       # view of the zone and will never see the challenge record.
       - --certificatesresolvers.pemly.acme.dnschallenge.resolvers=${PEMLY_ACME_DNS_RESOLVERS:-1.1.1.1:53,8.8.8.8:53}
+      # Before asking for validation, Traefik looks for the TXT record on the zone's
+      # authoritative nameservers, always on port 53. Where the network redirects
+      # outbound port 53 that lookup can never succeed, whatever resolvers are set
+      # above. Setting this to true looks for the record on those resolvers instead;
+      # the two flags go together so that the check moves rather than disappears.
+      - --certificatesresolvers.pemly.acme.dnschallenge.propagation.disableanschecks=${PEMLY_ACME_DNS_SKIP_AUTHORITATIVE_CHECK:-false}
+      - --certificatesresolvers.pemly.acme.dnschallenge.propagation.requireallrns=${PEMLY_ACME_DNS_SKIP_AUTHORITATIVE_CHECK:-false}
     volumes:
       - ./traefik/dynamic:/etc/traefik/dynamic:ro
       - pemly_certs:/certs:ro

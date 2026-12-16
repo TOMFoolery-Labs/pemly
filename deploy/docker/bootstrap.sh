@@ -162,6 +162,10 @@ PEMLY_ACME_DNS_PROVIDER=${ACME_PROVIDER}
 # Public resolvers are queried directly for the challenge TXT record; an internal
 # resolver with a split-horizon view of the zone would never see it.
 PEMLY_ACME_DNS_RESOLVERS=1.1.1.1:53,8.8.8.8:53
+# If this network redirects outbound port 53 to an internal resolver, use resolvers
+# on another port instead, and look for the record there too:
+#PEMLY_ACME_DNS_RESOLVERS=9.9.9.9:9953,208.67.222.222:5353
+#PEMLY_ACME_DNS_SKIP_AUTHORITATIVE_CHECK=true
 # Point at the staging directory while testing to avoid rate limits:
 #PEMLY_ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory
 
