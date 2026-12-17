@@ -133,8 +133,8 @@ the checkout it builds from.
 ### Without Docker
 
 There are packages for Debian, Ubuntu, Red Hat and Arch on the
-[releases page](https://github.com/TOMFoolery-Labs/pemly/releases), starting with the next
-release. You provide PostgreSQL and a reverse proxy such as nginx:
+[releases page](https://github.com/TOMFoolery-Labs/pemly/releases). You provide PostgreSQL and a
+reverse proxy such as nginx:
 
 ```bash
 sudo apt install ./pemly_*.deb
