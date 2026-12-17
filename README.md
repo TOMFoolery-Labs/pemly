@@ -145,6 +145,9 @@ sudo pemly check
 
 See [Linux packages](deploy/README.md#linux-packages).
 
+For Proxmox there is a container template with Pemly, PostgreSQL and nginx already installed.
+See [Proxmox](deploy/README.md#proxmox).
+
 ### More
 
 See [deploy/README.md](deploy/README.md) for TLS options, air-gapped installs,

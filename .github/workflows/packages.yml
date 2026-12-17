@@ -20,7 +20,9 @@ jobs:
       - name: Check the scripts
         run: |
           shellcheck -x -P SCRIPTDIR deploy/packages/build.sh deploy/packages/proxy/setup-*.sh \
-            deploy/packages/scripts/*.sh deploy/packages/bin/* deploy/packages/test/*.sh
+            deploy/packages/scripts/*.sh deploy/packages/bin/* deploy/packages/test/*.sh \
+            deploy/proxmox/build.sh deploy/proxmox/test/run.sh
+          shellcheck -s sh deploy/proxmox/files/pemly-hint.sh
 
       - name: Check that the tag matches the version
         if: github.ref_type == 'tag'
@@ -92,3 +94,39 @@ jobs:
             *)               package=(dist/*.pkg.tar.zst) ;;
           esac
           deploy/packages/test/run.sh "${IMAGE}" "${package[0]}"
+
+  # Builds the Proxmox container template from the .deb, then starts it with LXC, which is
+  # what Proxmox uses.
+  template:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist
+
+      - name: Build the template
+        run: deploy/proxmox/build.sh ${{ matrix.arch }}
+
+      - name: Start and use it
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lxc uidmap zstd
+          sudo deploy/proxmox/test/run.sh dist/pemly-proxmox_*.tar.zst
+
+      # The release workflow publishes every artifact whose name starts with "packages-".
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-proxmox-${{ matrix.arch }}
+          path: dist/pemly-proxmox_*.tar.zst
+          compression-level: 0

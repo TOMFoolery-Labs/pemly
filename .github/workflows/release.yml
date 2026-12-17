@@ -116,4 +116,7 @@ jobs:
             Packages for Debian and Ubuntu (`.deb`), Red Hat and its relatives (`.rpm`) and Arch
             (`.pkg.tar.zst`) are below. See [Linux packages](https://github.com/${{ github.repository }}/blob/main/deploy/README.md#linux-packages).
 
+            For Proxmox, `pemly-proxmox_*.tar.zst` is a ready-made container template. See
+            [Proxmox](https://github.com/${{ github.repository }}/blob/main/deploy/README.md#proxmox).
+
             Container image: `ghcr.io/${{ github.repository }}:${{ github.ref_name }}`

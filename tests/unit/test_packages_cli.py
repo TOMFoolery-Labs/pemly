@@ -8,6 +8,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 import pytest
@@ -88,6 +89,44 @@ def test_listen_addresses(value, url):
 def test_bad_listen_addresses_are_rejected(value):
     with pytest.raises(argparse.ArgumentTypeError):
         cli.valid_listen(value)
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    """Pretend that somebody is typing the given answers."""
+    def use(hostname, *answers):
+        answers = iter(answers)
+        monkeypatch.setattr(cli.sys, 'stdin', SimpleNamespace(isatty=lambda: True))
+        monkeypatch.setattr(cli.socket, 'getfqdn', lambda: hostname)
+        monkeypatch.setattr('builtins.input', lambda prompt: next(answers))
+    return use
+
+
+@pytest.mark.parametrize('hostname,answers,domain', [
+    ('pki.example.com', [''], 'pki.example.com'),
+    ('pki.example.com', ['other.example.com'], 'other.example.com'),
+    # Not worth suggesting, so an empty answer is asked again
+    ('localhost.localdomain', ['', 'bad name', 'pki.example.com'], 'pki.example.com'),
+    ('pemly', ['', 'pki.example.com'], 'pki.example.com'),
+])
+def test_setup_asks_for_the_domain(terminal, hostname, answers, domain):
+    terminal(hostname, *answers)
+
+    assert cli.ask_domain() == domain
+
+
+def test_the_domain_is_not_asked_for_without_a_terminal(monkeypatch):
+    monkeypatch.setattr(cli.sys, 'stdin', io.StringIO())
+
+    with pytest.raises(cli.Failure, match='--domain is required'):
+        cli.ask_domain()
+
+
+def test_a_proxy_that_fails_is_reported(monkeypatch):
+    monkeypatch.setattr(cli.subprocess, 'run', lambda command: SimpleNamespace(returncode=1))
+
+    with pytest.raises(cli.Failure, match='Pemly is running, but nginx was not set up'):
+        cli.setup_proxy('nginx')
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason='runs as root')

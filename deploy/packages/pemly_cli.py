@@ -14,6 +14,7 @@ import os
 import pwd
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ MANAGE = LIB / 'app' / 'manage.py'
 ENV_FILE = Path('/etc/pemly/pemly.env')
 CERT_DIR = Path('/etc/pemly/tls')
 PROXY_SCRIPTS = Path('/usr/share/pemly/proxy')
+PROXIES = ('nginx', 'apache', 'caddy')
 USER = 'pemly'
 DEFAULT_LISTEN = '127.0.0.1:8000'
 # Over the local socket PostgreSQL identifies the connecting system user, so a local
@@ -275,6 +277,31 @@ def start_services(listen):
     raise Failure('Pemly did not start. See: journalctl -u pemly')
 
 
+def ask_domain():
+    """Ask for the host name, suggesting this machine's own if it is a full one."""
+    if not sys.stdin.isatty():
+        raise Failure('--domain is required (example: pemly setup --domain pki.example.com)')
+    suggestion = socket.getfqdn().lower()
+    if '.' not in suggestion or suggestion.startswith('localhost') or not DOMAIN_PATTERN.fullmatch(suggestion):
+        suggestion = ''
+    info('Which host name will people use to open Pemly, such as pki.example.com?')
+    while True:
+        answer = input(f'Host name [{suggestion}]: ' if suggestion else 'Host name: ').strip() or suggestion
+        try:
+            return valid_domain(answer)
+        except argparse.ArgumentTypeError as exc:
+            info(exc)
+
+
+def setup_proxy(name):
+    info()
+    if subprocess.run([str(PROXY_SCRIPTS / f'setup-{name}.sh')]).returncode != 0:
+        raise Failure(
+            f'Pemly is running, but {name} was not set up. Fix the problem above, then run: '
+            f'{PROXY_SCRIPTS}/setup-{name}.sh'
+        )
+
+
 def cmd_setup(args):
     require_root()
     if ENV_FILE.exists():
@@ -288,8 +315,7 @@ def cmd_setup(args):
         if config.get('DATABASE_URL') == LOCAL_DATABASE_URL:
             prepare_local_database()
     else:
-        if not args.domain:
-            raise Failure('--domain is required (example: pemly setup --domain pki.example.com)')
+        domain = args.domain or ask_domain()
         database_url = args.database_url
         if database_url == '-':
             database_url = getpass.getpass('Database URL: ').strip()
@@ -305,7 +331,7 @@ def cmd_setup(args):
                 f'{ENV_FILE}.\nTheir private keys can only be read with the original ENCRYPTION_KEY: restore '
                 'that file from your backup, then run this again.'
             )
-        write_env(render_env(args.domain, args.listen, database_url))
+        write_env(render_env(domain, args.listen, database_url))
         info(f'Wrote {ENV_FILE}.')
         config = read_env()
 
@@ -321,14 +347,20 @@ def cmd_setup(args):
     listen = config.get('PEMLY_LISTEN') or DEFAULT_LISTEN
     start_services(listen)
 
-    info()
-    info(f'Pemly is running on {listen}, for your reverse proxy only.')
-    info('You cannot log in until a proxy serves it over HTTPS. Either run one of:')
-    info()
-    for name in ('nginx', 'apache', 'caddy'):
-        info(f'    {PROXY_SCRIPTS}/setup-{name}.sh')
-    info()
-    info(f'or adapt an example from {PROXY_SCRIPTS}. Then run: pemly check')
+    if args.proxy:
+        setup_proxy(args.proxy)
+        info()
+        info(f"Once {config.get('PEMLY_DOMAIN')} points to this machine in DNS, log in at "
+             f"https://{config.get('PEMLY_DOMAIN')}")
+    else:
+        info()
+        info(f'Pemly is running on {listen}, for your reverse proxy only.')
+        info('You cannot log in until a proxy serves it over HTTPS. Either run one of:')
+        info()
+        for name in PROXIES:
+            info(f'    {PROXY_SCRIPTS}/setup-{name}.sh')
+        info()
+        info(f'or adapt an example from {PROXY_SCRIPTS}. Then run: pemly check')
     info()
     info(f'Back up {ENV_FILE} now. Without it, stored private keys cannot be recovered.')
 
@@ -373,6 +405,8 @@ def main(argv=None):
 
     setup = commands.add_parser('setup', help='configure and start Pemly; safe to run again')
     setup.add_argument('--domain', type=valid_domain, help='host name people will use, such as pki.example.com')
+    setup.add_argument('--proxy', choices=PROXIES,
+                       help='also configure this reverse proxy, which must already be installed')
     setup.add_argument('--database-url', help="existing PostgreSQL server, or '-' to be asked for it "
                                               '(default: PostgreSQL on this machine)')
     setup.add_argument('--listen', type=valid_listen, default=DEFAULT_LISTEN,
