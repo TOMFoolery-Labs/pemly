@@ -13,6 +13,26 @@
   </div>
   {% endif %}
 
+  <details class="mt-4 border border-slate-200 rounded-lg">
+    <summary class="px-4 py-3 text-sm font-medium text-slate-900 cursor-pointer">Need an access key? Create one with a script</summary>
+    <div class="px-4 pb-4 text-sm text-slate-600">
+      <ol class="list-decimal list-inside space-y-1">
+        <li>Sign in to the AWS console as an administrator and pick the region that will hold your CA keys.</li>
+        <li>Open <span class="font-medium">CloudShell</span>, the terminal icon in the AWS toolbar.</li>
+        <li>Paste this script and press Enter. It prints the three values to enter below.</li>
+      </ol>
+      <p class="mt-2">
+        It creates an IAM user, <span class="font-mono">pemly-kms</span>, that can only create, use and delete signing
+        keys in that region. If Pemly runs on EC2, change <span class="font-mono">FOR</span> to
+        <span class="font-mono">ec2-role</span> to create a role instead.
+      </p>
+      <div class="mt-3 flex justify-end">
+        <button type="button" id="kms-script-copy" class="btn-secondary btn-sm">Copy Script</button>
+      </div>
+      <pre id="kms-script" class="mt-2 p-3 max-h-64 overflow-auto rounded-lg bg-slate-50 text-xs font-mono text-slate-900">{% filter force_escape %}{% include 'settings/aws_kms_setup.sh' %}{% endfilter %}</pre>
+    </div>
+  </details>
+
   <form method="post" action="{% url 'core:key_storage' %}" id="kms-form" class="mt-4 space-y-4" autocomplete="off">
     {% csrf_token %}
     <div>
@@ -68,6 +88,19 @@
 </div>
 
 <script>
+document.getElementById('kms-script-copy').addEventListener('click', async function() {
+  const script = document.getElementById('kms-script');
+  try {
+    await navigator.clipboard.writeText(script.textContent);
+    this.textContent = 'Copied!';
+  } catch (error) {
+    // Not allowed to use the clipboard: select the script, so that it can be copied by hand.
+    window.getSelection().selectAllChildren(script);
+    this.textContent = 'Press Ctrl+C or Cmd+C';
+  }
+  setTimeout(() => { this.textContent = 'Copy Script'; }, 2000);
+});
+
 document.getElementById('kms-test').addEventListener('click', async function() {
   const form = document.getElementById('kms-form');
   const result = document.getElementById('kms-test-result');
