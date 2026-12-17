@@ -19,6 +19,7 @@ Run a private certificate authority without a PKI specialist. Pemly is a Django 
 - **OCSP Responder** - Built-in OCSP responder for real-time certificate status checking
 - **Trust Portal** - Public mobile-friendly page for distributing CA certificates to devices
 - **Certificate Profiles** - Reusable templates for certificate issuance
+- **HSM and AWS KMS Support** - Keep CA private keys in an HSM or AWS KMS, where they cannot be copied
 - **Air-Gap Support** - Export/remove/restore CA private keys for offline storage
 - **Backup & Restore** - Full database and certificate backup/restore functionality
 - **Audit Logging** - Complete audit trail of all operations
@@ -318,7 +319,7 @@ Access Django admin at http://localhost:8000/admin/ for troubleshooting and low-
 | `DATABASE_URL` | Database connection URL | `sqlite:///db.sqlite3` |
 | `ENCRYPTION_KEY` | Fernet key for encrypting private keys | Required |
 | `PEMLY_PKCS11_MODULE`, `PEMLY_PKCS11_TOKEN_LABEL`, `PEMLY_PKCS11_PIN` (or `_PIN_FILE`) | Offer an HSM for CA keys | Empty |
-| `PEMLY_AWS_KMS_REGION` | Offer AWS KMS for CA keys | Empty |
+| `PEMLY_AWS_KMS_REGION` | Offer AWS KMS for CA keys. Overrides and locks the web settings | Empty |
 | `USE_X_FORWARDED_PROTO` | Trust the proxy's protocol header | `true` (prod) |
 | `SECURE_SSL_REDIRECT` | Redirect HTTP to HTTPS | `true` (prod) |
 | `PEMLY_DOMAIN` | Hostname the site is served on; used by compose | Required |
@@ -338,6 +339,19 @@ Access Django admin at http://localhost:8000/admin/ for troubleshooting and low-
 2. You'll be redirected to the CA Setup wizard
 3. Fill in your organization details and key parameters
 4. Click "Create Certificate Authority"
+
+Decide where the CA's private key should live first, because it cannot be moved later.
+
+### CA Key Storage
+
+A CA's private key is kept encrypted in Pemly's database by default. To keep it in AWS KMS instead:
+
+1. In AWS, create an IAM user for Pemly with limited KMS permissions (not a root access key)
+2. As a Super Admin, go to **Settings > CA Key Storage** and enter the region, access key ID and secret
+3. Click **Test Connection**, then **Save Connection**
+4. Choose **AWS KMS** under Key Storage when you create a CA
+
+An HSM is set up on the server instead. See [Keeping CA keys in an HSM or KMS](deploy/README.md#keeping-ca-keys-in-an-hsm-or-kms) for the AWS policy to use, HSM setup and deleting keys.
 
 ### Issuing Certificates
 
@@ -946,7 +960,7 @@ PEMLY implements a comprehensive RBAC system with 5 distinct roles:
 | Role | Permissions |
 |------|-------------|
 | **Super Admin** | Full system access including user management. Maximum of 2 per system. |
-| **Administrator** | Full access to CAs, certificates, profiles, and settings. Cannot manage users. |
+| **Administrator** | Full access to CAs, certificates, profiles, and most settings. Cannot manage users, delete CAs, or change the AWS KMS connection. |
 | **Certificate Manager** | Issue/revoke certificates, approve/reject requests, view audit logs. Cannot manage CAs or system settings. |
 | **Certificate Requester** | Submit certificate requests (CSRs) for approval, view only own certificates. |
 | **Auditor** | Read-only access to certificates, CAs, and audit logs. Cannot modify anything. |
@@ -991,7 +1005,7 @@ Super Admins can manage users via the Users menu:
 ## Security Notes
 
 - Private keys are encrypted at rest using Fernet (AES-128-CBC + HMAC-SHA256)
-- CA private keys can be held in an HSM or AWS KMS instead, so that neither the database nor the server ever has them
+- CA private keys can be held in an HSM or AWS KMS instead, so that neither the database nor the server ever has them. Connect AWS KMS with a limited IAM user or role, never a root access key
 - The encryption key is stored in environment variables, not in the database
 - All certificate operations are logged to the audit trail
 - For production, enable HTTPS and configure secure session cookies
@@ -1011,8 +1025,6 @@ To add another store, implement `KeyBackend` in `core/signing/base.py` and regis
 
 ## Roadmap
 
-See `PROJECT_PLAN.md` for the full implementation plan.
-
 **Completed:**
 - Certificate Authority hierarchy (Root + Intermediate CAs)
 - Air-gap support (export/remove/restore private keys)
@@ -1026,7 +1038,7 @@ See `PROJECT_PLAN.md` for the full implementation plan.
 - Role-based access control (RBAC) with 5 user roles
 - Certificate approval workflow for separation of duties
 - Email notifications for certificate events and expiration warnings
-
+- CA keys in an HSM or AWS KMS
 - REST API for automation with API key authentication
 
 **Planned:**

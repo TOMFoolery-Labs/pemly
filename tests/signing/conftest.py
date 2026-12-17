@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import subprocess
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -62,9 +63,11 @@ class FakeKms:
     def __init__(self):
         self.keys = {}
         self.aliases = {}
+        self.scheduled = {}  # ARN -> days until deletion
         self.usage = 'SIGN_VERIFY'
         self.error = None
         self.calls = []
+        self.client_options = {}  # as passed to boto3 by the last call
 
     def add_key(self, algorithm, size):
         arn = f'arn:aws:kms:us-east-1:111122223333:key/{len(self.keys)}'
@@ -76,7 +79,10 @@ class FakeKms:
         self.calls.append((model.name, body))
         if self.error:
             return MagicMock(status_code=400), {'Error': {'Code': self.error, 'Message': 'denied'}}
-        return MagicMock(status_code=200), getattr(self, model.name)(body)
+        try:
+            return MagicMock(status_code=200), getattr(self, model.name)(body)
+        except KeyError:
+            return MagicMock(status_code=400), {'Error': {'Code': 'NotFoundException', 'Message': 'no such key'}}
 
     def ListKeys(self, body):
         return {'Keys': []}
@@ -84,6 +90,11 @@ class FakeKms:
     def CreateKey(self, body):
         assert body['KeyUsage'] == 'SIGN_VERIFY'
         return {'KeyMetadata': {'Arn': self.add_key(*self.SPECS[body['KeySpec']])}}
+
+    def ScheduleKeyDeletion(self, body):
+        self.keys[body['KeyId']]
+        self.scheduled[body['KeyId']] = body['PendingWindowInDays']
+        return {'KeyId': body['KeyId'], 'DeletionDate': datetime(2030, 1, 31, tzinfo=timezone.utc)}
 
     def GetPublicKey(self, body):
         arn = self.aliases.get(body['KeyId'], body['KeyId'])
@@ -112,7 +123,9 @@ def fake_kms(settings):
     real_client = boto3.client
 
     def client(*args, **kwargs):
-        created = real_client(*args, aws_access_key_id='x', aws_secret_access_key='x', **kwargs)
+        fake.client_options = kwargs
+        # Placeholder credentials, so a test never goes looking for real ones.
+        created = real_client(*args, **{'aws_access_key_id': 'x', 'aws_secret_access_key': 'x', **kwargs})
         created.meta.events.register('before-call.kms', fake.handle)
         return created
 

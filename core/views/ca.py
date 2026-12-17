@@ -3,6 +3,7 @@ from datetime import timedelta
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -17,7 +18,7 @@ from core.models import (
     KeyAlgorithm,
 )
 from core.permissions import AdminOrSuperAdminRequiredMixin, SuperAdminRequiredMixin
-from core.signing import DATABASE, SigningError, backend_choices, issuer, provision_ca_key
+from core.signing import DATABASE, SigningError, backend_choices, get_backend, issuer, provision_ca_key
 from core.utils import get_client_ip
 
 
@@ -960,6 +961,7 @@ class CADeleteView(SuperAdminRequiredMixin, View):
             'certificates_count': certificates_count,
             'pending_requests_count': pending_requests_count,
             'can_delete': not child_cas.exists(),
+            'can_delete_key': ca.can_delete_external_key,
         }
         return render(request, self.template_name, context)
 
@@ -980,37 +982,64 @@ class CADeleteView(SuperAdminRequiredMixin, View):
             messages.error(request, "Confirmation failed. Please type the CA name exactly.")
             return self.get(request, pk)
 
+        delete_key = request.POST.get('delete_key') == 'on'
+        if delete_key and not ca.can_delete_external_key:
+            messages.error(request, "This CA's key cannot be deleted from Pemly. Nothing was deleted.")
+            return self.get(request, pk)
+
         # Store info for audit log before deletion
         ca_id = ca.id
         ca_name = ca.name
         certificates_count = ca.certificates.count()
         pending_requests_count = ca.pending_requests.count()
+        details = {
+            'certificates_deleted': certificates_count,
+            'pending_requests_deleted': pending_requests_count,
+        }
+        if ca.has_external_key:
+            details.update(key_backend=ca.key_backend, key_reference=ca.key_reference)
 
-        # Delete certificates and pending requests (cascade)
-        ca.certificates.all().delete()
-        ca.pending_requests.all().delete()
+        key_deletion_date = None
+        try:
+            with transaction.atomic():
+                # Delete certificates and pending requests (cascade)
+                ca.certificates.all().delete()
+                ca.pending_requests.all().delete()
 
-        # Delete the CA
-        ca.delete()
+                # Delete the CA
+                ca.delete()
 
-        # Log the deletion
-        AuditLog.log(
-            action=AuditLog.Action.CA_DELETED,
-            resource_type='certificate_authority',
-            resource_id=ca_id,
-            resource_name=ca_name,
-            user=request.user,
-            details={
-                'certificates_deleted': certificates_count,
-                'pending_requests_deleted': pending_requests_count,
-            },
-            ip_address=get_client_ip(request),
-            user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
-        )
+                # Last, so that if the store refuses, everything above is undone.
+                if delete_key:
+                    key_deletion_date = get_backend(ca.key_backend).schedule_deletion(ca.key_reference)
+                    details['key_deletion_date'] = key_deletion_date.isoformat()
+
+                # Log the deletion
+                AuditLog.log(
+                    action=AuditLog.Action.CA_DELETED,
+                    resource_type='certificate_authority',
+                    resource_id=ca_id,
+                    resource_name=ca_name,
+                    user=request.user,
+                    details=details,
+                    ip_address=get_client_ip(request),
+                    user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
+                )
+        except SigningError as exc:
+            messages.error(
+                request, f"The key could not be scheduled for deletion, so nothing was deleted. {exc.message}"
+            )
+            return self.get(request, pk)
 
         messages.success(
             request,
             f"Certificate Authority '{ca_name}' has been deleted along with "
             f"{certificates_count} certificate(s) and {pending_requests_count} pending request(s)."
         )
+        if key_deletion_date:
+            messages.info(
+                request,
+                f"AWS will delete its key on {key_deletion_date:%B %-d, %Y}. "
+                "Until then you can cancel that in the AWS console."
+            )
         return redirect('core:ca_list')

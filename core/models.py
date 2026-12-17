@@ -137,6 +137,10 @@ class CertificateAuthority(models.Model):
         blank=True,
         help_text="Identifies the key in an external store (HSM key ID or KMS key ARN)"
     )
+    key_created_by_pemly = models.BooleanField(
+        default=False,
+        help_text="Whether Pemly generated the external key, rather than being given it"
+    )
 
     # Certificate data
     certificate_pem = models.TextField(blank=True)
@@ -310,9 +314,31 @@ class CertificateAuthority(models.Model):
         """Record a core.signing.CAKey as this CA's private key."""
         self.key_backend = ca_key.backend
         self.key_reference = ca_key.reference
+        self.key_created_by_pemly = bool(ca_key.reference) and ca_key.created
         self.key_algorithm, self.key_size = ca_key.spec
         if ca_key.pem:
             self.set_private_key(ca_key.pem)
+
+    @property
+    def can_delete_external_key(self) -> bool:
+        """
+        Whether Pemly may offer to delete the key along with this CA.
+
+        Only for a key Pemly made itself, so that nothing outside Pemly is likely to
+        depend on it, and that no other CA here uses.
+        """
+        from core.signing import SigningError, get_backend
+
+        if not (self.has_external_key and self.key_reference and self.key_created_by_pemly):
+            return False
+        try:
+            if not get_backend(self.key_backend).can_schedule_deletion:
+                return False
+        except SigningError:
+            return False
+        return not CertificateAuthority.objects.filter(
+            key_backend=self.key_backend, key_reference=self.key_reference
+        ).exclude(pk=self.pk).exists()
 
     def signing_key(self):
         """
@@ -892,6 +918,7 @@ class AuditLog(models.Model):
         # API key actions
         API_KEY_CREATED = 'api_key_created', 'API Key Created'
         API_KEY_DELETED = 'api_key_deleted', 'API Key Deleted'
+        KEY_STORAGE_CHANGED = 'key_storage_changed', 'CA Key Storage Settings Changed'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -1091,6 +1118,25 @@ class AppSettings(models.Model):
         help_text="Days before expiration to send warnings (e.g., [30, 14, 7])"
     )
 
+    # AWS KMS, for CA keys. Ignored when PEMLY_AWS_KMS_REGION is set.
+    kms_region = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        help_text="AWS region of the CA keys; blank turns AWS KMS off"
+    )
+    kms_access_key_id = models.CharField(
+        max_length=128,
+        blank=True,
+        default='',
+        help_text="AWS access key ID; blank uses the server's own AWS role"
+    )
+    kms_secret_access_key_encrypted = models.TextField(
+        blank=True,
+        default='',
+        help_text="Encrypted AWS secret access key"
+    )
+
     # Metadata
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1202,6 +1248,25 @@ class AppSettings(models.Model):
             raise ValueError("ENCRYPTION_KEY not configured")
         f = Fernet(settings.ENCRYPTION_KEY.encode())
         return f.decrypt(self.ses_secret_access_key_encrypted.encode()).decode()
+
+    def set_kms_secret_access_key(self, plaintext: str) -> None:
+        """Encrypt and store the AWS KMS secret access key."""
+        if not plaintext:
+            self.kms_secret_access_key_encrypted = ''
+            return
+        if not settings.ENCRYPTION_KEY:
+            raise ValueError("ENCRYPTION_KEY not configured")
+        f = Fernet(settings.ENCRYPTION_KEY.encode())
+        self.kms_secret_access_key_encrypted = f.encrypt(plaintext.encode()).decode()
+
+    def get_kms_secret_access_key(self) -> str:
+        """Decrypt and return the AWS KMS secret access key."""
+        if not self.kms_secret_access_key_encrypted:
+            return ""
+        if not settings.ENCRYPTION_KEY:
+            raise ValueError("ENCRYPTION_KEY not configured")
+        f = Fernet(settings.ENCRYPTION_KEY.encode())
+        return f.decrypt(self.kms_secret_access_key_encrypted.encode()).decode()
 
     @classmethod
     def get(cls) -> "AppSettings":

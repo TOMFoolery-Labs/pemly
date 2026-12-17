@@ -70,6 +70,8 @@ urlpatterns = [
     # Settings
     path('settings/', views.SettingsView.as_view(), name='settings'),
     path('settings/test-email/', views.SendTestEmailView.as_view(), name='send_test_email'),
+    path('settings/key-storage/', views.KeyStorageView.as_view(), name='key_storage'),
+    path('settings/key-storage/test/', views.KeyStorageTestView.as_view(), name='key_storage_test'),
 
     # Backup & Restore
     path('settings/backup/', views.BackupView.as_view(), name='backup'),

@@ -30,7 +30,7 @@
           <p>Deleting this CA will:</p>
           <ul class="list-disc ml-5 mt-2 space-y-1">
             {% if ca.has_external_key %}
-            <li>Permanently remove the CA certificate. Its private key stays in {{ ca.get_key_backend_display }}; remove it there yourself</li>
+            <li>Permanently remove the CA certificate. Its private key stays in {{ ca.get_key_backend_display }}{% if can_delete_key %} unless you choose to delete it below{% else %}; remove it there yourself{% endif %}</li>
             {% else %}
             <li>Permanently remove the CA certificate and private key</li>
             {% endif %}
@@ -137,6 +137,18 @@
         <input type="text" name="confirm" id="confirm" required autocomplete="off"
                class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg"
                placeholder="Type the CA name exactly">
+        {% if can_delete_key %}
+        <label class="mt-4 flex items-start gap-2 text-sm text-slate-900">
+          <input type="checkbox" name="delete_key" class="mt-0.5 h-4 w-4 text-blue-600 border-slate-300 rounded">
+          <span>
+            Also schedule this key for deletion in AWS
+            <span class="block text-slate-500">
+              AWS deletes it after 30 days, and you can cancel in the AWS console until then.
+              After that, not even a Pemly backup can bring this CA back.
+            </span>
+          </span>
+        </label>
+        {% endif %}
       </div>
     </div>
 
