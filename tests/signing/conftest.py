@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import subprocess
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -62,6 +63,7 @@ class FakeKms:
     def __init__(self):
         self.keys = {}
         self.aliases = {}
+        self.scheduled = {}  # ARN -> days until deletion
         self.usage = 'SIGN_VERIFY'
         self.error = None
         self.calls = []
@@ -88,6 +90,11 @@ class FakeKms:
     def CreateKey(self, body):
         assert body['KeyUsage'] == 'SIGN_VERIFY'
         return {'KeyMetadata': {'Arn': self.add_key(*self.SPECS[body['KeySpec']])}}
+
+    def ScheduleKeyDeletion(self, body):
+        self.keys[body['KeyId']]
+        self.scheduled[body['KeyId']] = body['PendingWindowInDays']
+        return {'KeyId': body['KeyId'], 'DeletionDate': datetime(2030, 1, 31, tzinfo=timezone.utc)}
 
     def GetPublicKey(self, body):
         arn = self.aliases.get(body['KeyId'], body['KeyId'])

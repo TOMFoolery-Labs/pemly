@@ -181,7 +181,9 @@ Worth knowing before you choose:
   new intermediate with its key in the store and issue from that instead.
 - **The key cannot be exported**, so Pemly's backups do not contain it, and air-gapping
   does not apply. Back the key up with the HSM's own tools.
-- **Deleting a CA in Pemly leaves its key in place.** Remove it from the store yourself.
+- **Deleting a CA in Pemly leaves its key in place** unless you tick the box to delete it,
+  which is offered for AWS KMS keys that Pemly generated. AWS then waits 30 days, during
+  which you can cancel in its console. Remove any other key from the store yourself.
 - **OCSP signing keys stay in the database.** They sign every status response, and can
   only vouch for revocation status, not issue certificates.
 
@@ -225,8 +227,9 @@ AWS_SECRET_ACCESS_KEY=...
 ```
 
 Pemly needs `kms:GetPublicKey` and `kms:Sign` on the CA keys, `kms:ListKeys` for the status
-check, and `kms:CreateKey` plus `kms:TagResource` only if it is to generate them. An existing
-key must be asymmetric with usage `SIGN_VERIFY`.
+check, and `kms:CreateKey` plus `kms:TagResource` only if it is to generate them. Add
+`kms:ScheduleKeyDeletion` only if you want to delete keys from Pemly. An existing key must
+be asymmetric with usage `SIGN_VERIFY`.
 
 ## External database
 

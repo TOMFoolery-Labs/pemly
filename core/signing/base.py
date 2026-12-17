@@ -1,6 +1,7 @@
 """The interface an external key store implements, and the keys it hands out."""
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -95,6 +96,13 @@ class KeyBackend(ABC):
 
         `algorithm` is the hash that produced the digest.
         """
+
+    # Whether schedule_deletion works. Off unless the store leaves time to change your mind.
+    can_schedule_deletion = False
+
+    def schedule_deletion(self, reference: str) -> datetime:
+        """Ask the store to delete a key later, and return when it will."""
+        raise SigningError(f"{self.label} keys cannot be deleted from Pemly")
 
     def private_key(self, reference: str, public_key):
         """

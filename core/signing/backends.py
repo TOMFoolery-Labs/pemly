@@ -24,6 +24,7 @@ class CAKey:
     backend: str = DATABASE
     reference: str = ''
     pem: str = ''  # Database keys only
+    created: bool = True  # False for a key that already existed
 
     @property
     def spec(self) -> tuple[str, int]:
@@ -69,7 +70,8 @@ def provision_ca_key(
         return CAKey(private_key=key, pem=private_key_to_pem(key))
 
     store = get_backend(backend)
-    if not reference:
+    created = not reference
+    if created:
         validate_key_spec(algorithm, size)
         reference = store.create_key(label, algorithm, size)
     reference, public_key = store.resolve(reference)
@@ -78,4 +80,5 @@ def provision_ca_key(
         private_key=store.private_key(reference, public_key),
         backend=backend,
         reference=reference,
+        created=created,
     )

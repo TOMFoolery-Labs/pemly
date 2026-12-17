@@ -59,6 +59,10 @@ def current_config() -> KmsConfig:
     return KmsConfig(stored.kms_region, stored.kms_access_key_id, secret)
 
 
+# The longest AWS allows. Until then the deletion can be cancelled in the AWS console.
+DELETION_WAIT_DAYS = 30
+
+
 class AwsKmsBackend(KeyBackend):
     name = 'aws_kms'
     label = 'AWS KMS'
@@ -123,6 +127,14 @@ class AwsKmsBackend(KeyBackend):
         # KeyId comes back as an ARN even when an alias was asked for. Storing the ARN
         # means repointing the alias later cannot swap the key underneath the CA.
         return result['KeyId'], load_der_public_key(result['PublicKey'])
+
+    can_schedule_deletion = True
+
+    def schedule_deletion(self, reference):
+        result = self._call(
+            'schedule_key_deletion', KeyId=reference, PendingWindowInDays=DELETION_WAIT_DAYS
+        )
+        return result['DeletionDate']
 
     def sign_digest(self, reference, digest, algorithm, public_key) -> bytes:
         scheme = 'RSASSA_PKCS1_V1_5' if isinstance(public_key, rsa.RSAPublicKey) else 'ECDSA'

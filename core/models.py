@@ -137,6 +137,10 @@ class CertificateAuthority(models.Model):
         blank=True,
         help_text="Identifies the key in an external store (HSM key ID or KMS key ARN)"
     )
+    key_created_by_pemly = models.BooleanField(
+        default=False,
+        help_text="Whether Pemly generated the external key, rather than being given it"
+    )
 
     # Certificate data
     certificate_pem = models.TextField(blank=True)
@@ -310,9 +314,31 @@ class CertificateAuthority(models.Model):
         """Record a core.signing.CAKey as this CA's private key."""
         self.key_backend = ca_key.backend
         self.key_reference = ca_key.reference
+        self.key_created_by_pemly = bool(ca_key.reference) and ca_key.created
         self.key_algorithm, self.key_size = ca_key.spec
         if ca_key.pem:
             self.set_private_key(ca_key.pem)
+
+    @property
+    def can_delete_external_key(self) -> bool:
+        """
+        Whether Pemly may offer to delete the key along with this CA.
+
+        Only for a key Pemly made itself, so that nothing outside Pemly is likely to
+        depend on it, and that no other CA here uses.
+        """
+        from core.signing import SigningError, get_backend
+
+        if not (self.has_external_key and self.key_reference and self.key_created_by_pemly):
+            return False
+        try:
+            if not get_backend(self.key_backend).can_schedule_deletion:
+                return False
+        except SigningError:
+            return False
+        return not CertificateAuthority.objects.filter(
+            key_backend=self.key_backend, key_reference=self.key_reference
+        ).exclude(pk=self.pk).exists()
 
     def signing_key(self):
         """
