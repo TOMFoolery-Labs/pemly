@@ -1,0 +1,28 @@
+# Pemly behind Apache. Goes in /etc/apache2/sites-available/ or /etc/httpd/conf.d/.
+# Needs the ssl, proxy, proxy_http and headers modules.
+# Change the host name, the certificate paths, and the address if PEMLY_LISTEN differs.
+
+<VirtualHost *:80>
+    ServerName pki.example.com
+    Redirect permanent / https://pki.example.com/
+</VirtualHost>
+
+<VirtualHost *:443>
+    ServerName pki.example.com
+
+    SSLEngine on
+    # The certificate file must include any intermediate certificates.
+    SSLCertificateFile    /etc/pemly/proxy/selfsigned.crt
+    SSLCertificateKeyFile /etc/pemly/proxy/selfsigned.key
+    SSLProtocol -all +TLSv1.2 +TLSv1.3
+
+    # OCSP requests contain encoded slashes, which Apache otherwise rejects.
+    AllowEncodedSlashes NoDecode
+    ProxyPass        / http://127.0.0.1:8000/ nocanon
+    ProxyPassReverse / http://127.0.0.1:8000/
+    ProxyPreserveHost On
+    ProxyTimeout 120
+
+    # Apache appends the visitor's address to X-Forwarded-For by itself.
+    RequestHeader set X-Forwarded-Proto "https"
+</VirtualHost>

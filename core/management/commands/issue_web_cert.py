@@ -6,8 +6,9 @@ DNS-01 nor a commercial CA is reachable: the appliance already is a CA, so it ca
 sign its own web certificate. Clients that already trust the CA (via the trust
 portal) then trust the web UI with no extra step.
 
-Writes into the certs volume that the Traefik container mounts read-only. Traefik
-must then be restarted to pick it up; `bootstrap.sh issue-cert` does both steps.
+Writes tls.crt and tls.key into PEMLY_CERT_DIR. With Docker that is the certs volume the
+Traefik container mounts, and `bootstrap.sh issue-cert` also restarts Traefik. With the
+Linux packages it is /etc/pemly/tls, and the administrator points their own proxy at it.
 """
 
 import os
@@ -224,9 +225,6 @@ class Command(BaseCommand):
         self.stdout.write(f"  wrote {crt_path}")
         self.stdout.write(f"  wrote {key_path}")
         self.stdout.write(self.style.WARNING(
-            "Reload the proxy to start serving it:  docker compose restart traefik"
+            "Your reverse proxy serves it once it is configured to use these files and reloaded."
         ))
-        self.stdout.write(
-            "(Traefik's file provider watches the config directory, not the "
-            "certificate files it references, so a reload is required.)"
-        )
+        self.stdout.write("With Docker, run `bootstrap.sh issue-cert` instead, which does that for you.")

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/lib/pemly/bin/pemly-python -I /usr/lib/pemly/pemly_cli.py "$@"

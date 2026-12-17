@@ -43,44 +43,7 @@ python manage.py migrate --noinput
 # Only ever runs on a genuinely empty install. Once any user exists this is a no-op,
 # so it cannot reset a password or resurrect a deleted account on later restarts.
 if [[ "${PEMLY_CREATE_ADMIN:-true}" == "true" ]]; then
-    python <<'PYTHON'
-import os
-import secrets
-import sys
-
-import django
-
-django.setup()
-
-from django.contrib.auth.models import User  # noqa: E402
-
-if User.objects.exists():
-    sys.exit(0)
-
-username = os.environ.get('PEMLY_ADMIN_USERNAME', 'admin')
-email = os.environ.get('PEMLY_ADMIN_EMAIL', '')
-password = os.environ.get('PEMLY_ADMIN_PASSWORD', '')
-generated = not password
-
-if generated:
-    # url-safe(24) is ~32 chars of base64; well beyond what Django's validators want.
-    password = secrets.token_urlsafe(24)
-
-User.objects.create_superuser(username=username, email=email, password=password)
-
-banner = '=' * 68
-print(banner, flush=True)
-print('  Pemly: created the first administrator account', flush=True)
-print(f'  username: {username}', flush=True)
-if generated:
-    print(f'  password: {password}', flush=True)
-    print('', flush=True)
-    print('  This password is shown once and is not stored anywhere else.', flush=True)
-    print('  Change it after your first login.', flush=True)
-else:
-    print('  password: (from PEMLY_ADMIN_PASSWORD)', flush=True)
-print(banner, flush=True)
-PYTHON
+    python manage.py create_first_admin
 fi
 
 log "Starting: $*"

@@ -1,0 +1,59 @@
+# Builds the .deb, .rpm and pacman packages. Run through build.sh.
+name: pemly
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: admin
+priority: optional
+maintainer: TOMFoolery Labs <TOMFoolery-Labs@users.noreply.github.com>
+vendor: TOMFoolery Labs
+homepage: https://pemly.io
+license: AGPL-3.0-only
+description: |
+  Private certificate authority and certificate manager
+  Build your own CA, issue and revoke certificates, and control who may do so.
+  Needs PostgreSQL 14 or newer and a reverse proxy for HTTPS.
+
+contents:
+  - src: /out/usr/lib/pemly
+    dst: /usr/lib/pemly
+    type: tree
+  - src: /packages/bin/pemly
+    dst: /usr/bin/pemly
+    file_info: {mode: 0755}
+  - src: /packages/systemd/*
+    dst: /usr/lib/systemd/system/
+    file_info: {mode: 0644}
+  - src: /packages/proxy/setup-*.sh
+    dst: /usr/share/pemly/proxy/
+    file_info: {mode: 0755}
+  - src: /packages/proxy/common.sh
+    dst: /usr/share/pemly/proxy/common.sh
+    file_info: {mode: 0644}
+  - src: /packages/proxy/*.example
+    dst: /usr/share/pemly/proxy/
+    file_info: {mode: 0644}
+  - src: /out/LICENSE
+    dst: /usr/share/doc/pemly/copyright
+    file_info: {mode: 0644}
+
+scripts:
+  postinstall: /packages/scripts/postinstall.sh
+  preremove: /packages/scripts/preremove.sh
+  postremove: /packages/scripts/postremove.sh
+
+# pacman does not run the install script when upgrading.
+archlinux:
+  scripts:
+    postupgrade: /packages/scripts/postinstall.sh
+
+# glibc 2.34 is what the build image has, so the bundled wheels may need it.
+overrides:
+  deb:
+    depends: ["libc6 (>= 2.34)", systemd, passwd, ca-certificates]
+    suggests: ["postgresql (>= 14)", nginx]
+  rpm:
+    depends: ["glibc >= 2.34", systemd, shadow-utils, ca-certificates]
+  archlinux:
+    depends: ["glibc>=2.34", systemd, shadow, ca-certificates]

@@ -9,8 +9,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Load environment variables from .env file
-load_dotenv()
+# Load environment variables from a .env file. The Linux packages keep theirs in /etc/pemly
+# and name it here; otherwise it is looked for in this directory and its parents.
+load_dotenv(os.environ.get('PEMLY_ENV_FILE') or None)
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent

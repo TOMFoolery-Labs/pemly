@@ -1,4 +1,4 @@
-.PHONY: up up-build dev dev-build down down-v build logs shell migrate test lint lock issue-cert
+.PHONY: up up-build dev dev-build down down-v build logs shell migrate test lint lock issue-cert packages
 
 # All compose state lives in deploy/docker: compose files, .env, and the overlays
 # that bootstrap.sh selects via COMPOSE_FILE.
@@ -43,6 +43,10 @@ migrate:
 # Have Pemly's own CA issue the web UI certificate, then reload the proxy.
 issue-cert:
 	$(BOOTSTRAP) issue-cert
+
+# Build the .deb, .rpm and pacman packages into dist/, for this machine's architecture.
+packages:
+	deploy/packages/build.sh
 
 # Quality ---------------------------------------------------------------------
 # The runtime image carries no test tooling, so the suite runs in the dev
