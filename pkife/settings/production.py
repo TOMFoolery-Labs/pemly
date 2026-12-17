@@ -76,10 +76,6 @@ if _env_bool('USE_X_FORWARDED_PROTO', True):
 # internal network, so it must not be redirected to https.
 SECURE_REDIRECT_EXEMPT = [r'^healthz/?$']
 
-# CFSSL runs as its own container in the supported deployment; the app must not try to
-# spawn it. Only local development uses the in-process manager (core/services/cfssl_manager).
-CFSSL_AUTO_START = _env_bool('CFSSL_AUTO_START', False)
-
 # CSRF trusted origins
 csrf_origins = os.environ.get('CSRF_TRUSTED_ORIGINS', '')
 CSRF_TRUSTED_ORIGINS = [o for o in csrf_origins.split(',') if o]

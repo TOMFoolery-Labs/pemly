@@ -1,0 +1,23 @@
+{% if form.has_external_storage %}
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+  <div>
+    <label for="id_key_backend" class="form-label">{{ form.key_backend.label }}</label>
+    <select name="key_backend" id="id_key_backend"
+            class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg">
+      {% for value, label in form.key_backend.field.choices %}
+      <option value="{{ value }}" {% if form.key_backend.value == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <p class="form-help">Keys in an HSM or KMS cannot be exported. This cannot be changed later.</p>
+    {% if form.key_backend.errors %}<p class="form-error">{{ form.key_backend.errors.0 }}</p>{% endif %}
+  </div>
+  <div>
+    <label for="id_key_reference" class="form-label">{{ form.key_reference.label }} (optional)</label>
+    <input type="text" name="key_reference" id="id_key_reference"
+           class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-sm"
+           value="{{ form.key_reference.value|default:'' }}">
+    <p class="form-help">{{ form.key_reference.help_text }}</p>
+    {% if form.key_reference.errors %}<p class="form-error">{{ form.key_reference.errors.0 }}</p>{% endif %}
+  </div>
+</div>
+{% endif %}

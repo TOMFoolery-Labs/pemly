@@ -22,9 +22,8 @@ from .serializers import (
     RequestApproveSerializer, RequestRejectSerializer,
     APIKeySerializer, APIKeyCreateSerializer
 )
-from .services import CFSSLClient, CFSSLError
-from .services.cfssl import CertificateRequest
-from .cfssl import issue_certificate_from_csr
+from .signing import SigningError, issuer
+from .issuance import issue_certificate_from_csr
 from .permissions import (
     user_can_issue_certificates,
     user_can_revoke_certificates,
@@ -124,29 +123,23 @@ class CertificateViewSet(viewsets.ModelViewSet):
             )
 
         try:
-            cfssl = CFSSLClient()
-
             # Prepare hosts list
             common_name = serializer.validated_data['common_name']
             hosts = [common_name]
             hosts.extend(serializer.validated_data.get('san_dns_names', []))
             hosts.extend(serializer.validated_data.get('san_ip_addresses', []))
 
-            # Calculate expiry
             validity_days = serializer.validated_data['validity_days']
-            validity_hours = validity_days * 24
 
             # Generate key pair
-            cert_request = CertificateRequest(
-                common_name=common_name,
-                organization=serializer.validated_data.get('organization', '') or ca.organization,
-                hosts=hosts,
-                key_algorithm=serializer.validated_data['key_algorithm'],
-                key_size=serializer.validated_data['key_size'],
+            key = issuer.generate_private_key(
+                serializer.validated_data['key_algorithm'], serializer.validated_data['key_size']
             )
-            key_result = cfssl.generate_key(cert_request)
-            private_key = key_result['private_key']
-            csr = key_result['csr']
+            private_key = issuer.private_key_to_pem(key)
+            subject = issuer.build_subject(
+                common_name, serializer.validated_data.get('organization', '') or ca.organization
+            )
+            csr = issuer.create_csr(key, subject, hosts)
 
             # Determine profile based on certificate type
             cert_type = serializer.validated_data['type']
@@ -160,14 +153,13 @@ class CertificateViewSet(viewsets.ModelViewSet):
             profile = profile_mapping.get(cert_type, 'server_tls')
 
             # Sign the CSR
-            sign_result = cfssl.sign(
-                csr=csr,
-                ca_cert=ca.certificate_pem,
-                ca_key=ca.get_private_key(),
+            certificate_pem = issuer.sign_csr(
+                ca,
+                csr,
                 profile=profile,
+                validity=timedelta(days=validity_days),
                 hosts=hosts,
-                expiry=f"{validity_hours}h",
-                ocsp_url=ca.ocsp_responder_url if ca.ocsp_responder_url else None,
+                ocsp_url=ca.ocsp_responder_url or None,
             )
 
             # Create certificate record
@@ -182,7 +174,7 @@ class CertificateViewSet(viewsets.ModelViewSet):
                 key_algorithm=serializer.validated_data['key_algorithm'],
                 key_size=serializer.validated_data['key_size'],
                 validity_days=validity_days,
-                certificate_pem=sign_result['certificate'],
+                certificate_pem=certificate_pem,
                 status=CertificateStatus.ACTIVE,
                 not_before=timezone.now(),
                 not_after=timezone.now() + timedelta(days=validity_days),
@@ -194,7 +186,7 @@ class CertificateViewSet(viewsets.ModelViewSet):
 
             # Parse certificate for serial number and exact dates
             try:
-                cert = x509.load_pem_x509_certificate(sign_result['certificate'].encode())
+                cert = x509.load_pem_x509_certificate(certificate_pem.encode())
                 certificate.serial_number = format(cert.serial_number, 'x')
                 certificate.not_before = cert.not_valid_before_utc
                 certificate.not_after = cert.not_valid_after_utc
@@ -226,9 +218,9 @@ class CertificateViewSet(viewsets.ModelViewSet):
             detail_serializer = CertificateDetailSerializer(certificate)
             return Response(detail_serializer.data, status=status.HTTP_201_CREATED)
 
-        except CFSSLError as e:
+        except SigningError as e:
             return Response(
-                {"detail": f"CFSSL Error: {e.message}"},
+                {"detail": f"Signing error: {e.message}"},
                 status=status.HTTP_400_BAD_REQUEST
             )
         except Exception as e:
@@ -469,7 +461,7 @@ class PendingCertificateRequestViewSet(viewsets.ModelViewSet):
             )
 
         try:
-            # Issue the certificate using CFSSL
+            # Issue the certificate
             cert_data = issue_certificate_from_csr(
                 ca=cert_request.ca,
                 csr_pem=cert_request.csr_pem,

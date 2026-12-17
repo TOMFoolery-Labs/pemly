@@ -17,12 +17,51 @@ from core.models import (
     KeyAlgorithm,
 )
 from core.permissions import AdminOrSuperAdminRequiredMixin, SuperAdminRequiredMixin
-from core.services import CFSSLClient, CFSSLError
-from core.services.cfssl import CertificateRequest
+from core.signing import DATABASE, SigningError, backend_choices, issuer, provision_ca_key
 from core.utils import get_client_ip
 
 
-class CASetupForm(forms.Form):
+class KeyStorageMixin(forms.Form):
+    """Where a new CA's private key should live."""
+
+    key_backend = forms.ChoiceField(required=False, label="Key Storage")
+    key_reference = forms.CharField(
+        required=False,
+        max_length=2048,
+        label="Existing Key",
+        help_text="Leave empty to generate a new key. To use one that already exists, enter its "
+                  "key ID (HSM) or ARN (KMS); its own algorithm and size then apply."
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['key_backend'].choices = backend_choices()
+
+    @property
+    def has_external_storage(self) -> bool:
+        return len(self.fields['key_backend'].choices) > 1
+
+    def clean(self):
+        cleaned_data = super().clean()
+        cleaned_data['key_backend'] = cleaned_data.get('key_backend') or DATABASE
+        reference = (cleaned_data.get('key_reference') or '').strip()
+        cleaned_data['key_reference'] = reference
+        if reference and cleaned_data['key_backend'] == DATABASE:
+            self.add_error('key_reference', "Choose an HSM or KMS to use an existing key")
+        return cleaned_data
+
+    def provision_key(self):
+        """Create or look up the key described by this form."""
+        return provision_ca_key(
+            self.cleaned_data['key_algorithm'],
+            int(self.cleaned_data['key_size']),
+            label=self.cleaned_data['name'],
+            backend=self.cleaned_data['key_backend'],
+            reference=self.cleaned_data['key_reference'],
+        )
+
+
+class CASetupForm(KeyStorageMixin):
     """Form for setting up the Certificate Authority."""
 
     name = forms.CharField(
@@ -83,22 +122,6 @@ class CASetupView(AdminOrSuperAdminRequiredMixin, View):
     template_name = 'ca/setup.html'
 
     def get(self, request):
-        # Check if CFSSL binary is available - redirect to settings if not
-        if not request.session.get('cfssl_check_done'):
-            try:
-                from core.services import get_cfssl_manager
-                manager = get_cfssl_manager()
-                if not manager.find_binary():
-                    request.session['cfssl_check_done'] = True
-                    messages.error(
-                        request,
-                        "CFSSL binary not found. Please install CFSSL or configure the binary path before setting up a CA."
-                    )
-                    return redirect('core:settings')
-                request.session['cfssl_check_done'] = True
-            except Exception:
-                pass  # If check fails, continue
-
         form = CASetupForm()
         return render(request, self.template_name, {'form': form})
 
@@ -107,36 +130,20 @@ class CASetupView(AdminOrSuperAdminRequiredMixin, View):
 
         if form.is_valid():
             try:
-                # Initialize CFSSL client
-                cfssl = CFSSLClient()
-
-                # Check CFSSL connectivity
-                if not cfssl.health_check():
-                    messages.error(
-                        request,
-                        "Cannot connect to CFSSL server. Please ensure it is running."
-                    )
-                    return render(request, self.template_name, {'form': form})
-
-                # Calculate expiry in hours
-                validity_hours = form.cleaned_data['validity_years'] * 365 * 24
-
-                # Create CA request
-                from core.services.cfssl import CAInitRequest
-                ca_request = CAInitRequest(
-                    common_name=form.cleaned_data['common_name'],
+                ca_key = form.provision_key()
+                subject = issuer.build_subject(
+                    form.cleaned_data['common_name'],
                     organization=form.cleaned_data['organization'],
                     organizational_unit=form.cleaned_data['organizational_unit'],
                     country=form.cleaned_data['country'],
                     state=form.cleaned_data['state'],
                     locality=form.cleaned_data['locality'],
-                    key_algorithm=form.cleaned_data['key_algorithm'],
-                    key_size=int(form.cleaned_data['key_size']),
-                    expiry=f"{validity_hours}h",
                 )
-
-                # Initialize CA via CFSSL
-                result = cfssl.init_ca(ca_request)
+                certificate_pem = issuer.create_root_certificate(
+                    ca_key.private_key,
+                    subject,
+                    timedelta(days=365 * form.cleaned_data['validity_years']),
+                )
 
                 # Create CA record
                 ca = CertificateAuthority(
@@ -147,23 +154,20 @@ class CASetupView(AdminOrSuperAdminRequiredMixin, View):
                     country=form.cleaned_data['country'],
                     state=form.cleaned_data['state'],
                     locality=form.cleaned_data['locality'],
-                    key_algorithm=form.cleaned_data['key_algorithm'],
-                    key_size=int(form.cleaned_data['key_size']),
                     validity_years=form.cleaned_data['validity_years'],
-                    certificate_pem=result['certificate'],
-                    public_key_pem=result.get('csr', ''),  # CSR contains public key info
+                    certificate_pem=certificate_pem,
                     is_active=True,
                     not_before=timezone.now(),
                     not_after=timezone.now() + timedelta(days=365 * form.cleaned_data['validity_years']),
                     created_by=request.user,
                 )
-                ca.set_private_key(result['private_key'])
+                ca.attach_key(ca_key)
                 ca.save()
 
                 # Parse serial number from certificate if possible
                 try:
                     from cryptography import x509
-                    cert = x509.load_pem_x509_certificate(result['certificate'].encode())
+                    cert = x509.load_pem_x509_certificate(certificate_pem.encode())
                     ca.serial_number = format(cert.serial_number, 'x')
                     ca.not_before = cert.not_valid_before_utc
                     ca.not_after = cert.not_valid_after_utc
@@ -183,6 +187,7 @@ class CASetupView(AdminOrSuperAdminRequiredMixin, View):
                         'organization': ca.organization,
                         'key_algorithm': ca.key_algorithm,
                         'key_size': ca.key_size,
+                        'key_backend': ca.key_backend,
                         'validity_years': ca.validity_years,
                     },
                     ip_address=get_client_ip(request),
@@ -192,8 +197,8 @@ class CASetupView(AdminOrSuperAdminRequiredMixin, View):
                 messages.success(request, f"Certificate Authority '{ca.name}' created successfully!")
                 return redirect('core:dashboard')
 
-            except CFSSLError as e:
-                messages.error(request, f"CFSSL Error: {e.message}")
+            except SigningError as e:
+                messages.error(request, f"Signing error: {e.message}")
             except ValueError as e:
                 messages.error(request, str(e))
             except Exception as e:
@@ -330,7 +335,7 @@ class CAListView(LoginRequiredMixin, ListView):
         return tree
 
 
-class IntermediateCAForm(forms.Form):
+class IntermediateCAForm(KeyStorageMixin):
     """Form for creating an intermediate CA."""
 
     name = forms.CharField(
@@ -423,35 +428,23 @@ class IntermediateCACreateView(AdminOrSuperAdminRequiredMixin, View):
         form = IntermediateCAForm(request.POST)
         if form.is_valid():
             try:
-                cfssl = CFSSLClient()
-
-                if not cfssl.health_check():
-                    messages.error(request, "Cannot connect to CFSSL server")
-                    return render(request, self.template_name, {'form': form, 'parent_ca': parent_ca})
-
-                # Generate key pair and CSR for the intermediate CA
-                csr_request = CertificateRequest(
-                    common_name=form.cleaned_data['common_name'],
+                ca_key = form.provision_key()
+                subject = issuer.build_subject(
+                    form.cleaned_data['common_name'],
                     organization=form.cleaned_data['organization'],
                     organizational_unit=form.cleaned_data['organizational_unit'],
                     country=form.cleaned_data['country'],
                     state=form.cleaned_data['state'],
                     locality=form.cleaned_data['locality'],
-                    key_algorithm=form.cleaned_data['key_algorithm'],
-                    key_size=int(form.cleaned_data['key_size']),
                 )
-                key_result = cfssl.generate_key(csr_request)
-
-                # Calculate expiry in hours
-                validity_hours = form.cleaned_data['validity_years'] * 365 * 24
+                csr = issuer.create_csr(ca_key.private_key, subject)
 
                 # Sign the CSR with the parent CA
-                sign_result = cfssl.sign_intermediate(
-                    csr=key_result['csr'],
-                    ca_cert=parent_ca.certificate_pem,
-                    ca_key=parent_ca.get_private_key(),
+                certificate_pem = issuer.sign_intermediate(
+                    parent_ca,
+                    csr,
                     path_length=form.cleaned_data['path_length'],
-                    expiry=f"{validity_hours}h",
+                    validity=timedelta(days=365 * form.cleaned_data['validity_years']),
                 )
 
                 # Create the intermediate CA record
@@ -467,20 +460,18 @@ class IntermediateCACreateView(AdminOrSuperAdminRequiredMixin, View):
                     parent=parent_ca,
                     status=CAStatus.ACTIVE,
                     path_length=form.cleaned_data['path_length'],
-                    key_algorithm=form.cleaned_data['key_algorithm'],
-                    key_size=int(form.cleaned_data['key_size']),
                     validity_years=form.cleaned_data['validity_years'],
-                    certificate_pem=sign_result['certificate'],
-                    csr_pem=key_result['csr'],
+                    certificate_pem=certificate_pem,
+                    csr_pem=csr,
                     is_active=True,
                     created_by=request.user,
                 )
-                intermediate_ca.set_private_key(key_result['private_key'])
+                intermediate_ca.attach_key(ca_key)
 
                 # Parse certificate for dates and serial
                 try:
                     from cryptography import x509
-                    cert = x509.load_pem_x509_certificate(sign_result['certificate'].encode())
+                    cert = x509.load_pem_x509_certificate(certificate_pem.encode())
                     intermediate_ca.serial_number = format(cert.serial_number, 'x')
                     intermediate_ca.not_before = cert.not_valid_before_utc
                     intermediate_ca.not_after = cert.not_valid_after_utc
@@ -504,6 +495,7 @@ class IntermediateCACreateView(AdminOrSuperAdminRequiredMixin, View):
                         'parent_ca_name': parent_ca.name,
                         'parent_ca_id': str(parent_ca.id),
                         'path_length': intermediate_ca.path_length,
+                        'key_backend': intermediate_ca.key_backend,
                         'validity_years': intermediate_ca.validity_years,
                     },
                     ip_address=get_client_ip(request),
@@ -516,8 +508,8 @@ class IntermediateCACreateView(AdminOrSuperAdminRequiredMixin, View):
                 )
                 return redirect('core:ca_list')
 
-            except CFSSLError as e:
-                messages.error(request, f"CFSSL Error: {e.message}")
+            except SigningError as e:
+                messages.error(request, f"Signing error: {e.message}")
             except Exception as e:
                 messages.error(request, f"An error occurred: {str(e)}")
 
@@ -530,8 +522,8 @@ class CAKeyExportView(AdminOrSuperAdminRequiredMixin, View):
     def get(self, request, pk):
         ca = get_object_or_404(CertificateAuthority, pk=pk)
 
-        if not ca.has_private_key:
-            messages.error(request, "No private key available (CA may be air-gapped)")
+        if not ca.has_exportable_key:
+            messages.error(request, "No exportable private key (the CA may be air-gapped, or its key held in an HSM or KMS)")
             return redirect('core:ca_detail', pk=pk)
 
         # Log the export
@@ -561,7 +553,7 @@ class CAKeyRemoveView(AdminOrSuperAdminRequiredMixin, View):
     def get(self, request, pk):
         ca = get_object_or_404(CertificateAuthority, pk=pk)
 
-        if not ca.has_private_key:
+        if not ca.has_exportable_key:
             messages.error(request, "No private key to remove")
             return redirect('core:ca_detail', pk=pk)
 
@@ -577,7 +569,7 @@ class CAKeyRemoveView(AdminOrSuperAdminRequiredMixin, View):
     def post(self, request, pk):
         ca = get_object_or_404(CertificateAuthority, pk=pk)
 
-        if not ca.has_private_key:
+        if not ca.has_exportable_key:
             messages.error(request, "No private key to remove")
             return redirect('core:ca_detail', pk=pk)
 
@@ -692,24 +684,16 @@ class IntermediateCACSRView(AdminOrSuperAdminRequiredMixin, View):
 
         if form.is_valid():
             try:
-                cfssl = CFSSLClient()
-
-                if not cfssl.health_check():
-                    messages.error(request, "Cannot connect to CFSSL server")
-                    return render(request, self.template_name, {'form': form, 'parent_ca': parent_ca})
-
-                # Generate key pair and CSR
-                csr_request = CertificateRequest(
-                    common_name=form.cleaned_data['common_name'],
+                ca_key = form.provision_key()
+                subject = issuer.build_subject(
+                    form.cleaned_data['common_name'],
                     organization=form.cleaned_data['organization'],
                     organizational_unit=form.cleaned_data['organizational_unit'],
                     country=form.cleaned_data['country'],
                     state=form.cleaned_data['state'],
                     locality=form.cleaned_data['locality'],
-                    key_algorithm=form.cleaned_data['key_algorithm'],
-                    key_size=int(form.cleaned_data['key_size']),
                 )
-                key_result = cfssl.generate_key(csr_request)
+                csr = issuer.create_csr(ca_key.private_key, subject)
 
                 # Create pending CA record
                 pending_ca = CertificateAuthority(
@@ -724,14 +708,12 @@ class IntermediateCACSRView(AdminOrSuperAdminRequiredMixin, View):
                     parent=parent_ca,
                     status=CAStatus.PENDING,
                     path_length=form.cleaned_data['path_length'],
-                    key_algorithm=form.cleaned_data['key_algorithm'],
-                    key_size=int(form.cleaned_data['key_size']),
                     validity_years=form.cleaned_data['validity_years'],
-                    csr_pem=key_result['csr'],
+                    csr_pem=csr,
                     is_active=False,  # Not active until certificate is imported
                     created_by=request.user,
                 )
-                pending_ca.set_private_key(key_result['private_key'])
+                pending_ca.attach_key(ca_key)
                 pending_ca.save()
 
                 # Log CSR generation
@@ -745,6 +727,7 @@ class IntermediateCACSRView(AdminOrSuperAdminRequiredMixin, View):
                         'common_name': pending_ca.common_name,
                         'parent_ca_name': parent_ca.name,
                         'status': 'pending',
+                        'key_backend': pending_ca.key_backend,
                     },
                     ip_address=get_client_ip(request),
                     user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
@@ -752,7 +735,7 @@ class IntermediateCACSRView(AdminOrSuperAdminRequiredMixin, View):
 
                 # Return CSR for download
                 filename = pending_ca.name.replace(' ', '_').replace('/', '-') + '.csr'
-                response = HttpResponse(key_result['csr'], content_type='application/pkcs10')
+                response = HttpResponse(csr, content_type='application/pkcs10')
                 response['Content-Disposition'] = f'attachment; filename="{filename}"'
 
                 messages.info(
@@ -762,8 +745,8 @@ class IntermediateCACSRView(AdminOrSuperAdminRequiredMixin, View):
                 )
                 return response
 
-            except CFSSLError as e:
-                messages.error(request, f"CFSSL Error: {e.message}")
+            except SigningError as e:
+                messages.error(request, f"Signing error: {e.message}")
             except Exception as e:
                 messages.error(request, f"An error occurred: {str(e)}")
 

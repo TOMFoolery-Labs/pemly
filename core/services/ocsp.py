@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from cryptography.x509 import ocsp
 
-from core.services.cfssl import CFSSLError, CertificateRequest, get_cfssl_client
+from core.signing import SigningError, issuer
 
 if TYPE_CHECKING:
     from core.models import CertificateAuthority
@@ -57,45 +57,25 @@ def create_ocsp_signing_certificate(
     if not ca.can_sign:
         raise ValueError("CA cannot sign certificates (missing key, expired, or air-gapped)")
 
-    client = get_cfssl_client()
-
-    # Generate OCSP signer common name
-    ocsp_cn = f"OCSP Responder for {ca.common_name}"
-
-    # Generate key pair and CSR
-    request = CertificateRequest(
-        common_name=ocsp_cn,
-        organization=ca.organization,
-        country=ca.country,
-        state=ca.state,
-        locality=ca.locality,
-        key_algorithm=key_algorithm,
-        key_size=key_size,
-    )
-
     try:
-        key_result = client.generate_key(request)
-    except CFSSLError as e:
-        raise OCSPError(f"Failed to generate OCSP signing key: {e}")
+        key = issuer.generate_private_key(key_algorithm, key_size)
+        csr = issuer.create_csr(key, issuer.build_subject(
+            f"OCSP Responder for {ca.common_name}",
+            organization=ca.organization,
+            country=ca.country,
+            state=ca.state,
+            locality=ca.locality,
+        ))
+        certificate = issuer.sign_ocsp_responder(ca, csr, timedelta(days=validity_days))
+    except SigningError as e:
+        raise OCSPError(f"Failed to create OCSP signing certificate: {e}")
 
-    # Calculate expiry in hours
-    expiry_hours = validity_days * 24
-    expiry = f"{expiry_hours}h"
-
-    # Sign the CSR with the OCSP responder profile
-    try:
-        sign_result = client.sign_ocsp_responder(
-            csr=key_result['csr'],
-            ca_cert=ca.certificate_pem,
-            ca_key=ca.get_private_key(),
-            expiry=expiry
-        )
-    except CFSSLError as e:
-        raise OCSPError(f"Failed to sign OCSP certificate: {e}")
-
+    # This key stays in the database even when the CA's does not. It signs a response
+    # per client request, which an HSM or KMS would make slow or costly, and it can
+    # only vouch for revocation status, not issue certificates.
     return {
-        'certificate': sign_result['certificate'],
-        'private_key': key_result['private_key'],
+        'certificate': certificate,
+        'private_key': issuer.private_key_to_pem(key),
     }
 
 

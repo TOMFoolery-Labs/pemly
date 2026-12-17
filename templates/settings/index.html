@@ -9,176 +9,43 @@
 </div>
 
 <div class="max-w-3xl space-y-6">
-  <!-- CFSSL Status Card -->
+  <!-- CA Key Storage -->
   <div class="card">
-    <div class="card-header flex items-center justify-between">
-      <h2 class="text-lg font-medium text-slate-900">CFSSL Server Status</h2>
-      {% if cfssl_status.running and cfssl_status.healthy %}
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
-        <span class="w-1.5 h-1.5 bg-green-500 rounded-full"></span>
-        Running
-      </span>
-      {% elif cfssl_status.running %}
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-        <span class="w-1.5 h-1.5 bg-amber-500 rounded-full"></span>
-        Unhealthy
-      </span>
-      {% else %}
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-800">
-        <span class="w-1.5 h-1.5 bg-slate-400 rounded-full"></span>
-        Stopped
-      </span>
-      {% endif %}
+    <div class="card-header">
+      <h2 class="text-lg font-medium text-slate-900">CA Key Storage</h2>
     </div>
     <div class="card-body">
-      <dl class="grid grid-cols-2 gap-4 text-sm">
-        {% if cfssl_status.managed_externally %}
-        <div>
-          <dt class="text-slate-500">Managed by</dt>
-          <dd class="font-mono text-slate-900">Separate service</dd>
+      <dl class="space-y-3">
+        <div class="flex items-center justify-between">
+          <dt class="text-sm text-slate-900">Pemly database (encrypted)</dt>
+          <dd class="text-sm font-medium text-green-600">Available</dd>
         </div>
+        {% for store in key_stores %}
         <div>
-          <dt class="text-slate-500">Endpoint</dt>
-          <dd class="font-mono text-slate-900">{{ cfssl_status.host }}:{{ cfssl_status.port }}</dd>
-        </div>
-        {% else %}
-        <div>
-          <dt class="text-slate-500">Binary Path</dt>
-          <dd class="font-mono text-slate-900">{{ cfssl_status.binary_found|default:"Not found" }}</dd>
-        </div>
-        <div>
-          <dt class="text-slate-500">Process ID</dt>
-          <dd class="font-mono text-slate-900">{{ cfssl_status.pid|default:"-" }}</dd>
-        </div>
-        {% endif %}
-        {% if not cfssl_status.managed_externally %}
-        <div>
-          <dt class="text-slate-500">Host</dt>
-          <dd class="font-mono text-slate-900">{{ cfssl_status.host|default:"localhost" }}</dd>
-        </div>
-        <div>
-          <dt class="text-slate-500">Port</dt>
-          <dd class="font-mono text-slate-900">{{ cfssl_status.port|default:"8888" }}</dd>
-        </div>
-        {% endif %}
-      </dl>
-
-      {% if cfssl_status.managed_externally %}
-      <div class="mt-6 alert-info">
-        <p class="text-sm">
-          CFSSL runs as its own service in this deployment, so it is not started or
-          stopped from here. Manage it with
-          <code class="bg-slate-100 px-1 rounded">docker compose restart cfssl</code>,
-          and set its address with the <code class="bg-slate-100 px-1 rounded">CFSSL_HOST</code>
-          and <code class="bg-slate-100 px-1 rounded">CFSSL_PORT</code> environment
-          variables rather than the fields below.
-        </p>
-      </div>
-      {% else %}
-      <!-- CFSSL Control Buttons -->
-      <div class="mt-6 flex items-center gap-3">
-        <form method="post" action="{% url 'core:cfssl_action' %}" class="inline">
-          {% csrf_token %}
-          {% if cfssl_status.running %}
-          <button type="submit" name="action" value="stop" class="btn-secondary text-sm">
-            Stop CFSSL
-          </button>
-          {% else %}
-          <button type="submit" name="action" value="start" class="btn-primary text-sm" data-loading-text="Starting...">
-            Start CFSSL
-          </button>
+          <div class="flex items-center justify-between">
+            <dt class="text-sm text-slate-900">{{ store.label }}</dt>
+            <dd class="text-sm font-medium {% if store.error %}text-red-600{% else %}text-green-600{% endif %}">
+              {% if store.error %}Unavailable{% else %}Connected{% endif %}
+            </dd>
+          </div>
+          {% if store.error %}
+          <p class="mt-1 text-sm text-slate-500 break-words">{{ store.error }}</p>
           {% endif %}
-        </form>
-        {% if cfssl_status.running %}
-        <form method="post" action="{% url 'core:cfssl_action' %}" class="inline">
-          {% csrf_token %}
-          <button type="submit" name="action" value="restart" class="btn-secondary text-sm" data-loading-text="Restarting...">
-            Restart CFSSL
-          </button>
-        </form>
+        </div>
+        {% endfor %}
+      </dl>
+      <p class="mt-4 text-sm text-slate-500">
+        {% if key_stores %}
+        Choose where a CA's private key lives when you create the CA.
+        {% else %}
+        To keep CA private keys in an HSM or AWS KMS, configure one in the server's environment.
         {% endif %}
-      </div>
-
-      {% if not cfssl_status.binary_found and not cfssl_status.managed_externally %}
-      <div class="mt-4 alert-warning">
-        <p class="text-sm">
-          CFSSL binary not found. Install it with:
-          <code class="bg-amber-100 px-1 rounded">brew install cfssl</code> (macOS) or
-          <code class="bg-amber-100 px-1 rounded">go install github.com/cloudflare/cfssl/cmd/...@latest</code>
-        </p>
-      </div>
-      {% endif %}
-      {% endif %}
+      </p>
     </div>
   </div>
 
-  <!-- CFSSL Configuration -->
   <form method="post">
     {% csrf_token %}
-    <div class="card">
-      <div class="card-header">
-        <h2 class="text-lg font-medium text-slate-900">CFSSL Configuration</h2>
-      </div>
-      <div class="card-body space-y-6">
-        {% if cfssl_status.managed_externally %}
-        <div class="alert-info">
-          <p class="text-sm">
-            These settings have no effect in this deployment: CFSSL runs as its own
-            service and its address comes from the environment. They are kept for
-            installations that run CFSSL in-process.
-          </p>
-        </div>
-        {% endif %}
-        <!-- Auto Start -->
-        <div class="flex items-start">
-          <div class="flex items-center h-5">
-            <input type="checkbox" name="cfssl_auto_start" id="id_cfssl_auto_start"
-                   {% if form.cfssl_auto_start.value %}checked{% endif %}
-                   class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-slate-300 rounded">
-          </div>
-          <div class="ml-3">
-            <label for="id_cfssl_auto_start" class="text-sm font-medium text-slate-900">
-              Auto-start CFSSL
-            </label>
-            <p class="text-sm text-slate-500">
-              Automatically start the CFSSL server when the application starts
-            </p>
-          </div>
-        </div>
-
-        <!-- Binary Path -->
-        <div>
-          <label for="id_cfssl_binary_path" class="form-label">Binary Path</label>
-          <input type="text" name="cfssl_binary_path" id="id_cfssl_binary_path"
-                 value="{{ form.cfssl_binary_path.value|default:'' }}"
-                 placeholder="Leave empty for auto-detection"
-                 class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg">
-          <p class="form-help">
-            Path to the CFSSL binary. Leave empty to auto-detect from PATH.
-          </p>
-        </div>
-
-        <!-- Host and Port -->
-        <div class="grid grid-cols-2 gap-6">
-          <div>
-            <label for="id_cfssl_host" class="form-label">Host</label>
-            <input type="text" name="cfssl_host" id="id_cfssl_host"
-                   value="{{ form.cfssl_host.value|default:'localhost' }}"
-                   class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg">
-            <p class="form-help">Host address for CFSSL to bind to</p>
-          </div>
-          <div>
-            <label for="id_cfssl_port" class="form-label">Port</label>
-            <input type="number" name="cfssl_port" id="id_cfssl_port"
-                   value="{{ form.cfssl_port.value|default:8888 }}"
-                   min="1" max="65535"
-                   class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg">
-            <p class="form-help">Port for CFSSL to listen on</p>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Email Notifications Configuration -->
     <div class="card">
       <div class="card-header">

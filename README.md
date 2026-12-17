@@ -1,6 +1,6 @@
 # PEMLY - Certificate Manager
 
-A Django web application that serves as a user-friendly frontend for CloudFlare's CFSSL PKI toolkit. Build and manage your own Certificate Authority with a clean, modern interface.
+Run a private certificate authority without a PKI specialist. Pemly is a Django web application for building your own CA, issuing and revoking certificates, and controlling who may do so.
 
 ## Features
 
@@ -31,7 +31,7 @@ A Django web application that serves as a user-friendly frontend for CloudFlare'
 - **Backend:** Django 5.x, Python 3.11+
 - **Frontend:** Django Templates, Tailwind CSS
 - **Database:** SQLite (development), PostgreSQL (production)
-- **PKI Backend:** CloudFlare CFSSL
+- **Certificate signing:** Python [cryptography](https://cryptography.io/), with CA keys in the database, an HSM (PKCS#11) or AWS KMS
 
 ## Project Structure
 
@@ -44,10 +44,9 @@ pemly/
 ├── core/                  # Main application
 │   ├── models.py          # CA, Certificate, PendingCertificateRequest, AuditLog
 │   ├── forms.py           # Certificate request forms
-│   ├── cfssl.py           # CFSSL certificate issuance helper
+│   ├── issuance.py        # Issues certificates for approved requests
 │   ├── permissions.py     # RBAC permission mixins
 │   ├── services/          # Service layer
-│   │   ├── cfssl.py       # CFSSL API client
 │   │   └── email.py       # Email notification service
 │   ├── management/        # Django management commands
 │   │   └── commands/
@@ -66,7 +65,7 @@ pemly/
 │   └── docker/
 │       ├── Dockerfile
 │       ├── bootstrap.sh   # Secret generation, TLS mode, lifecycle commands
-│       ├── compose.yml    # traefik + app + cfssl + postgres
+│       ├── compose.yml    # traefik + app + postgres
 │       ├── compose.acme-dns.yml   # ACME DNS-01 overlay
 │       ├── compose.external-db.yml
 │       ├── compose.dev.yml
@@ -100,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/TOMFoolery-Labs/pemly/main/deploy/i
 ```
 
 This installs Docker if it is missing, generates secrets, and starts the stack:
-Traefik terminating TLS in front of the app, CFSSL as its own service, and
+Traefik terminating TLS in front of the app, and
 PostgreSQL. Nothing else is installed on the host - no Python, Node, nginx or
 certbot.
 
@@ -131,7 +130,6 @@ external databases, and migrating from an older systemd installation.
 
 - Python 3.11+
 - Node.js (for Tailwind CSS compilation)
-- CFSSL (`brew install cfssl` on macOS)
 
 ### 1. Clone and Set Up Python Environment
 
@@ -164,9 +162,6 @@ DJANGO_SECRET_KEY=your-secret-key-here
 # Generate encryption key for private keys at rest
 # Run: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ENCRYPTION_KEY=your-fernet-key-here
-
-# CFSSL API URL (default)
-CFSSL_API_URL=http://localhost:8888
 ```
 
 ### 4. Initialize Database
@@ -188,14 +183,12 @@ npm run tailwind:build
 python manage.py runserver
 ```
 
-CFSSL starts automatically with Django (configured via `CFSSL_AUTO_START=true`).
-
 Visit http://localhost:8000 and log in with your superuser credentials.
 
 ## Running the Stack
 
-The deployment is four containers: Traefik terminating TLS, the Django app,
-CFSSL as its own service, and PostgreSQL. `deploy/docker/bootstrap.sh` drives
+The deployment is three containers: Traefik terminating TLS, the Django app, and
+PostgreSQL. `deploy/docker/bootstrap.sh` drives
 all of it.
 
 ```
@@ -207,16 +200,12 @@ all of it.
            │ http, X-Forwarded-Proto: https
       ┌────▼─────┐
       │   app    │   gunicorn + Django, no published host port
-      └──┬────┬──┘
-         │    │
-    ┌────▼─┐ ┌▼─────┐
-    │cfssl │ │  db  │  internal network only, no internet access
-    └──────┘ └──────┘
+      └────┬─────┘
+           │
+      ┌────▼─────┐
+      │    db    │   internal network only, no internet access
+      └──────────┘
 ```
-
-CFSSL runs as its own service rather than being spawned by a gunicorn worker.
-The app image still carries the binary because signing goes through the CLI;
-only key generation uses the HTTP API.
 
 ### First start
 
@@ -274,8 +263,7 @@ make dev-build
 ```
 
 Runs the builder stage with the source tree mounted, Django's autoreloader, debug
-mode, and PostgreSQL exposed on localhost:5432. Development is a single process,
-so it uses the in-process CFSSL manager instead of the separate container.
+mode, and PostgreSQL exposed on localhost:5432.
 
 ### More
 
@@ -328,10 +316,9 @@ Access Django admin at http://localhost:8000/admin/ for troubleshooting and low-
 | `DJANGO_DEBUG` | Debug mode | `True` (dev) |
 | `DJANGO_ALLOWED_HOSTS` | Allowed hosts | `localhost,127.0.0.1` |
 | `DATABASE_URL` | Database connection URL | `sqlite:///db.sqlite3` |
-| `CFSSL_API_URL` | CFSSL API server URL | `http://localhost:8888` |
-| `CFSSL_AUTH_KEY` | CFSSL authentication key | Empty |
 | `ENCRYPTION_KEY` | Fernet key for encrypting private keys | Required |
-| `CFSSL_AUTO_START` | Spawn CFSSL in-process. Off in production, where it is its own container | `false` (prod), `true` (dev) |
+| `PEMLY_PKCS11_MODULE`, `PEMLY_PKCS11_TOKEN_LABEL`, `PEMLY_PKCS11_PIN` (or `_PIN_FILE`) | Offer an HSM for CA keys | Empty |
+| `PEMLY_AWS_KMS_REGION` | Offer AWS KMS for CA keys | Empty |
 | `USE_X_FORWARDED_PROTO` | Trust the proxy's protocol header | `true` (prod) |
 | `SECURE_SSL_REDIRECT` | Redirect HTTP to HTTPS | `true` (prod) |
 | `PEMLY_DOMAIN` | Hostname the site is served on; used by compose | Required |
@@ -1004,21 +991,23 @@ Super Admins can manage users via the Users menu:
 ## Security Notes
 
 - Private keys are encrypted at rest using Fernet (AES-128-CBC + HMAC-SHA256)
+- CA private keys can be held in an HSM or AWS KMS instead, so that neither the database nor the server ever has them
 - The encryption key is stored in environment variables, not in the database
 - All certificate operations are logged to the audit trail
-- CFSSL API should only be accessible from localhost or a private network
 - For production, enable HTTPS and configure secure session cookies
 
 ## API Architecture
 
-PEMLY communicates with CFSSL via its REST API:
+Certificates are built and signed in-process by `core/signing`. `issuer.py` defines the
+certificate profiles; `backends.py` chooses where a CA's private key lives:
 
-| Operation | CFSSL Endpoint |
-|-----------|----------------|
-| Initialize CA | `POST /api/v1/cfssl/init_ca` |
-| Generate Key + CSR | `POST /api/v1/cfssl/newkey` |
-| Sign Certificate | `POST /api/v1/cfssl/sign` |
-| Revoke Certificate | `POST /api/v1/cfssl/revoke` |
+| Key storage | Where signing happens | Exportable |
+|-------------|-----------------------|------------|
+| Database (default) | In the app, with a key decrypted in memory | Yes |
+| HSM (PKCS#11) | Inside the HSM | No |
+| AWS KMS | Inside KMS | No |
+
+To add another store, implement `KeyBackend` in `core/signing/base.py` and register it.
 
 ## Roadmap
 

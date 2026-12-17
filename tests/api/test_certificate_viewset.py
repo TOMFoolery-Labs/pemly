@@ -2,13 +2,15 @@
 Tests for Certificate API ViewSet.
 """
 
+from datetime import timedelta
+
 import pytest
-from unittest.mock import patch, MagicMock
 
 from django.urls import reverse
 from rest_framework import status
 
 from core.models import CertificateStatus
+from core.signing import issuer, provision_ca_key
 from tests.factories import (
     CertificateFactory,
     CertificateAuthorityFactory,
@@ -103,22 +105,16 @@ class TestCertificateViewSetRetrieve:
 class TestCertificateViewSetCreate:
     """Tests for Certificate create endpoint."""
 
-    @patch('core.api_views.CFSSLClient')
-    def test_create_certificate_manager(self, mock_cfssl_class, manager_client, manager_user):
+    def test_create_certificate_manager(self, manager_client, manager_user):
         """Test Certificate Manager can create certificates."""
-        # Setup mock
-        mock_cfssl = MagicMock()
-        mock_cfssl_class.return_value = mock_cfssl
-        mock_cfssl.generate_key.return_value = {
-            'private_key': '-----BEGIN RSA PRIVATE KEY-----\nTEST\n-----END RSA PRIVATE KEY-----',
-            'csr': '-----BEGIN CERTIFICATE REQUEST-----\nTEST\n-----END CERTIFICATE REQUEST-----',
-        }
-        mock_cfssl.sign.return_value = {
-            'certificate': '-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----',
-        }
-
-        ca = CertificateAuthorityFactory(created_by=manager_user)
-        ca.set_private_key('-----BEGIN RSA PRIVATE KEY-----\nCA KEY\n-----END RSA PRIVATE KEY-----')
+        ca_key = provision_ca_key('ecdsa', 256, 'Test CA')
+        ca = CertificateAuthorityFactory(
+            created_by=manager_user,
+            certificate_pem=issuer.create_root_certificate(
+                ca_key.private_key, issuer.build_subject('Test CA'), timedelta(days=30)
+            ),
+        )
+        ca.attach_key(ca_key)
         ca.save()
 
         url = reverse('api:certificate-list')

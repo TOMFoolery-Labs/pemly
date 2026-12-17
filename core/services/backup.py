@@ -352,8 +352,9 @@ class BackupService:
             pk = item['pk']
             fields = item['fields'].copy()
 
-            # Skip built-in profiles in merge mode
-            if fields.get('is_builtin', False) and mode == 'merge':
+            # Built-in profiles exist in every install and survive a replace above, so
+            # inserting them again would fail the whole restore.
+            if fields.get('is_builtin', False):
                 summary['certificate_profiles']['skipped'] += 1
                 continue
 
@@ -372,7 +373,10 @@ class BackupService:
         # Restore app settings
         if data.get('app_settings'):
             for item in data['app_settings']:
-                fields = item['fields'].copy()
+                # Backups made before CFSSL was removed carry its settings; ignore
+                # anything this version has no column for.
+                known = {f.name for f in AppSettings._meta.concrete_fields}
+                fields = {k: v for k, v in item['fields'].items() if k in known}
                 AppSettings.objects.update_or_create(pk=1, defaults=fields)
 
         # Restore audit logs only in replace mode

@@ -12,20 +12,14 @@ no Python, Node, nginx, certbot or PostgreSQL installation.
            │  http, X-Forwarded-Proto: https
       ┌────▼─────┐
       │   app    │  gunicorn + Django; no published host port
-      └──┬────┬──┘
-         │    │
-    ┌────▼─┐ ┌▼─────┐
-    │cfssl │ │  db  │  internal network, no route to the internet
-    └──────┘ └──────┘
+      └────┬─────┘
+      ┌────▼─────┐
+      │    db    │  internal network, no route to the internet
+      └──────────┘
 ```
 
-Two design points worth knowing:
+One design point worth knowing:
 
-- **CFSSL is its own service.** It used to be spawned from inside a gunicorn
-  worker, which meant three workers raced to start it and only the winner
-  monitored it. The app image still contains the binary, because signing runs
-  through the CFSSL CLI (`core/services/cfssl.py`); only key generation uses the
-  HTTP API.
 - **The app is always behind TLS termination.** `USE_X_FORWARDED_PROTO` is on in
   every mode, so `SECURE_SSL_REDIRECT` and secure cookies can stay enabled
   without the redirect-to-nowhere that an HTTP-only install used to produce.
@@ -170,6 +164,61 @@ configuration loads. A certificate dropped in afterwards is invisible until the
 proxy restarts. `install-cert` and `issue-cert` do the restart for you; if you
 place files by hand, run `docker compose restart traefik`.
 
+## Keeping CA keys in an HSM or KMS
+
+By default a CA's private key is encrypted in the database with `ENCRYPTION_KEY`, so
+anyone with both the database and `.env` has the key. An HSM or KMS holds it instead
+and signs on request; Pemly stores only a reference.
+
+Configure a store in `.env`, run `docker compose up -d`, and check its status under
+Settings > CA Key Storage. It then appears as a choice when you create a CA. Pemly
+can generate the key there, or use one you made, given its key ID or ARN.
+
+Worth knowing before you choose:
+
+- **It is decided when the CA is created.** An existing CA cannot be moved. Create a
+  new intermediate with its key in the store and issue from that instead.
+- **The key cannot be exported**, so Pemly's backups do not contain it, and air-gapping
+  does not apply. Back the key up with the HSM's own tools.
+- **Deleting a CA in Pemly leaves its key in place.** Remove it from the store yourself.
+- **OCSP signing keys stay in the database.** They sign every status response, and can
+  only vouch for revocation status, not issue certificates.
+
+### HSM (PKCS#11)
+
+```bash
+PEMLY_PKCS11_MODULE=/opt/hsm/libpkcs11.so
+PEMLY_PKCS11_TOKEN_LABEL=pemly
+PEMLY_PKCS11_PIN=...          # or PEMLY_PKCS11_PIN_FILE=/run/secrets/hsm_pin
+```
+
+The vendor's module has to be available inside the app container. Put it, and any
+configuration it needs, in `deploy/docker/compose.hsm.yml`, and add that file to the end of
+`COMPOSE_FILE` in `.env`:
+
+```yaml
+services:
+  app:
+    volumes:
+      - /opt/hsm:/opt/hsm:ro
+```
+
+The image is Debian-based, so use the vendor's Debian or glibc build. The HSM user
+needs to be able to sign and, if Pemly is to generate keys, to create key pairs. RSA
+keys sign with `CKM_RSA_PKCS` and ECDSA keys with `CKM_ECDSA`.
+
+### AWS KMS
+
+```bash
+PEMLY_AWS_KMS_REGION=us-east-1
+AWS_ACCESS_KEY_ID=...         # not needed with an instance or task role
+AWS_SECRET_ACCESS_KEY=...
+```
+
+Pemly needs `kms:GetPublicKey` and `kms:Sign` on the CA keys, `kms:ListKeys` for the status
+check, and `kms:CreateKey` plus `kms:TagResource` only if it is to generate them. An existing
+key must be asymmetric with usage `SIGN_VERIFY`.
+
 ## External database
 
 ```bash
@@ -243,9 +292,8 @@ missing or was not generated. Run `./bootstrap.sh init --domain <fqdn>`.
 **Browser warns about the certificate** - expected on the self-signed default.
 Install a real one, or distribute your CA through the trust portal.
 
-**`healthz` reports `"cfssl": "unavailable"`** - the cfssl container is not
-answering. `docker compose ps` and `docker compose logs cfssl`. The web UI keeps
-working; certificate issuance does not.
+**A CA will not sign and its key is in an HSM or KMS** - Settings > CA Key Storage
+shows whether Pemly can reach the store, and the error if it cannot.
 
 **ACME fails with a DNS timeout** - the challenge record is not visible to the
 public resolvers Traefik queries. Check `PEMLY_ACME_DNS_RESOLVERS`, and confirm

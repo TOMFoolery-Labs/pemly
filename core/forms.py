@@ -66,7 +66,7 @@ class CertificateRequestForm(forms.ModelForm):
         # Filter to only active CAs that can sign
         self.fields['ca'].queryset = CertificateAuthority.objects.filter(
             status='active'
-        ).exclude(private_key_pem_encrypted='')
+        ).with_private_key()
 
     def clean_csr_pem(self):
         """Validate and parse the CSR."""

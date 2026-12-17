@@ -20,7 +20,7 @@ from django.views.generic import ListView, DetailView
 from core.forms import CertificateRequestForm, RejectRequestForm
 from core.models import PendingCertificateRequest, Certificate, AuditLog
 from core.permissions import CanManageCertificatesMixin, get_pending_requests_for_user
-from core.cfssl import issue_certificate_from_csr
+from core.issuance import issue_certificate_from_csr
 from core.utils import get_client_ip
 
 
@@ -222,7 +222,7 @@ class PendingRequestApproveView(CanManageCertificatesMixin, View):
             raise PermissionDenied("You cannot approve your own certificate request.")
 
         try:
-            # Issue the certificate using CFSSL
+            # Issue the certificate
             cert_data = issue_certificate_from_csr(
                 ca=pending_request.ca,
                 csr_pem=pending_request.csr_pem,

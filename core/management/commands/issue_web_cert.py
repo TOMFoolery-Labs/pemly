@@ -27,8 +27,7 @@ from core.models import (
     CertificateType,
     KeyAlgorithm,
 )
-from core.services import CFSSLClient, CFSSLError
-from core.services.cfssl import CertificateRequest
+from core.signing import SigningError, issuer
 
 DEFAULT_CERT_DIR = '/certs'
 
@@ -80,7 +79,7 @@ class Command(BaseCommand):
     def _resolve_ca(self, options) -> CertificateAuthority:
         candidates = CertificateAuthority.objects.filter(
             status=CAStatus.ACTIVE,
-        ).exclude(private_key_pem_encrypted='')
+        ).with_private_key()
 
         selector = options['ca']
         if selector:
@@ -144,29 +143,21 @@ class Command(BaseCommand):
 
         self.stdout.write(f"Issuing '{domain}' from CA '{ca.name}'...")
 
-        client = CFSSLClient()
         try:
-            key_result = client.generate_key(CertificateRequest(
-                common_name=domain,
-                organization=ca.organization,
-                hosts=hosts,
-                key_algorithm=KeyAlgorithm.RSA,
-                key_size=options['key_size'],
-            ))
-            sign_result = client.sign(
-                csr=key_result['csr'],
-                ca_cert=ca.certificate_pem,
-                ca_key=ca.get_private_key(),
+            key = issuer.generate_private_key('rsa', options['key_size'])
+            csr = issuer.create_csr(key, issuer.build_subject(domain, ca.organization), hosts)
+            certificate_pem = issuer.sign_csr(
+                ca,
+                csr,
                 profile='server_tls',
+                validity=timedelta(days=validity_days),
                 hosts=hosts,
-                expiry=f"{validity_days * 24}h",
                 ocsp_url=ca.ocsp_responder_url or None,
             )
-        except CFSSLError as exc:
-            raise CommandError(f"CFSSL error: {exc}")
+        except SigningError as exc:
+            raise CommandError(f"Signing error: {exc}")
 
-        certificate_pem = sign_result['certificate']
-        private_key_pem = key_result['private_key']
+        private_key_pem = issuer.private_key_to_pem(key)
 
         # Record it like any other issued certificate so it is visible, auditable,
         # renewable and revocable through the normal UI.

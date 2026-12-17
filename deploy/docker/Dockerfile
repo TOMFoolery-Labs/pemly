@@ -1,18 +1,9 @@
 # Pemly Certificate Manager
-#
-# One image serves both the `app` and `cfssl` compose services. The CFSSL binary has
-# to be present in the app image regardless of the separate server container:
-# core/services/cfssl.py shells out to it for every signing operation and only uses
-# the HTTP API for key generation.
-
-ARG CFSSL_VERSION=1.6.5
 
 # =============================================================================
 # Stage 1: build static assets and Python wheels
 # =============================================================================
 FROM python:3.12-slim AS builder
-
-ARG CFSSL_VERSION
 
 WORKDIR /app
 
@@ -66,23 +57,11 @@ RUN python manage.py collectstatic --noinput
 # =============================================================================
 FROM python:3.12-slim
 
-ARG CFSSL_VERSION
-ARG TARGETARCH=amd64
-
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         libpq5 \
-        curl \
-    && curl -fsSL "https://github.com/cloudflare/cfssl/releases/download/v${CFSSL_VERSION}/cfssl_${CFSSL_VERSION}_linux_${TARGETARCH}" \
-         -o /usr/local/bin/cfssl \
-    && curl -fsSL "https://github.com/cloudflare/cfssl/releases/download/v${CFSSL_VERSION}/cfssljson_${CFSSL_VERSION}_linux_${TARGETARCH}" \
-         -o /usr/local/bin/cfssljson \
-    && chmod 0755 /usr/local/bin/cfssl /usr/local/bin/cfssljson \
-    && cfssl version \
-    && apt-get purge -y curl \
-    && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /root/.local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages

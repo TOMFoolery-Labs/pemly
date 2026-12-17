@@ -29,15 +29,19 @@ ENCRYPTION_KEY = os.environ.get('ENCRYPTION_KEY')
 # header itself; otherwise clients can spoof their recorded IP address.
 TRUST_X_FORWARDED_FOR = os.environ.get('TRUST_X_FORWARDED_FOR', 'false').lower() == 'true'
 
-# CFSSL Configuration
-CFSSL_API_URL = os.environ.get('CFSSL_API_URL', 'http://localhost:8888')
-CFSSL_AUTH_KEY = os.environ.get('CFSSL_AUTH_KEY', '')
+# External stores for CA private keys (core/signing). Each is offered in the UI only
+# when configured; without any, CA keys are encrypted in the database.
+#
+# HSM: path to the vendor's PKCS#11 module, the token's label, and its user PIN -
+# directly, or in a file such as a mounted secret, which takes precedence.
+PKCS11_MODULE = os.environ.get('PEMLY_PKCS11_MODULE', '')
+PKCS11_TOKEN_LABEL = os.environ.get('PEMLY_PKCS11_TOKEN_LABEL', '')
+PKCS11_PIN = os.environ.get('PEMLY_PKCS11_PIN', '')
+PKCS11_PIN_FILE = os.environ.get('PEMLY_PKCS11_PIN_FILE', '')
 
-# CFSSL Process Management
-CFSSL_AUTO_START = os.environ.get('CFSSL_AUTO_START', 'true').lower() == 'true'
-CFSSL_BINARY_PATH = os.environ.get('CFSSL_BINARY_PATH', '')  # Auto-detect if empty
-CFSSL_HOST = os.environ.get('CFSSL_HOST', 'localhost')
-CFSSL_PORT = int(os.environ.get('CFSSL_PORT') or '8888')
+# AWS KMS: setting the region enables it. Credentials come from the usual AWS chain.
+AWS_KMS_REGION = os.environ.get('PEMLY_AWS_KMS_REGION', '')
+AWS_KMS_ENDPOINT_URL = os.environ.get('PEMLY_AWS_KMS_ENDPOINT_URL', '')
 
 # Application definition
 INSTALLED_APPS = [

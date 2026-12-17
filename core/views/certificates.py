@@ -2,6 +2,7 @@ import json
 from datetime import timedelta
 
 from cryptography import x509
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -27,8 +28,7 @@ from core.permissions import (
     get_certificates_for_user,
     user_is_read_only,
 )
-from core.services import CFSSLClient, CFSSLError
-from core.services.cfssl import CertificateRequest
+from core.signing import SigningError, issuer
 from core.utils import get_client_ip
 
 
@@ -36,9 +36,7 @@ def get_signing_cas():
     """Get CAs that can sign certificates (have private key and are active)."""
     return CertificateAuthority.objects.filter(
         status=CAStatus.ACTIVE,
-    ).exclude(
-        private_key_pem_encrypted=''
-    ).order_by('ca_type', 'name')
+    ).with_private_key().order_by('ca_type', 'name')
 
 
 class CertificateCreateForm(forms.Form):
@@ -247,15 +245,16 @@ class CertificateCreateView(CanManageCertificatesMixin, View):
                         'selected_ca': ca,
                     })
 
-                cfssl = CFSSLClient()
 
                 # Prepare hosts list
                 hosts = [form.cleaned_data['common_name']]
                 hosts.extend(form.cleaned_data['san_dns_names'])
                 hosts.extend(form.cleaned_data['san_ip_addresses'])
 
-                # Calculate expiry
-                validity_hours = form.cleaned_data['validity_days'] * 24
+                subject = issuer.build_subject(
+                    form.cleaned_data['common_name'],
+                    form.cleaned_data['organization'] or ca.organization,
+                )
 
                 method = form.cleaned_data['generation_method']
                 private_key = None
@@ -263,16 +262,11 @@ class CertificateCreateView(CanManageCertificatesMixin, View):
 
                 if method == 'generate':
                     # Generate key pair
-                    cert_request = CertificateRequest(
-                        common_name=form.cleaned_data['common_name'],
-                        organization=form.cleaned_data['organization'] or ca.organization,
-                        hosts=hosts,
-                        key_algorithm=form.cleaned_data['key_algorithm'],
-                        key_size=int(form.cleaned_data['key_size']),
+                    key = issuer.generate_private_key(
+                        form.cleaned_data['key_algorithm'], int(form.cleaned_data['key_size'])
                     )
-                    key_result = cfssl.generate_key(cert_request)
-                    private_key = key_result['private_key']
-                    csr = key_result['csr']
+                    private_key = issuer.private_key_to_pem(key)
+                    csr = issuer.create_csr(key, subject, hosts)
                 else:
                     # Use provided CSR
                     csr = form.cleaned_data['csr_pem']
@@ -289,14 +283,13 @@ class CertificateCreateView(CanManageCertificatesMixin, View):
                 }
                 profile = profile_mapping.get(cert_type, 'server_tls')
 
-                sign_result = cfssl.sign(
-                    csr=csr,
-                    ca_cert=ca.certificate_pem,
-                    ca_key=ca.get_private_key(),
+                certificate_pem = issuer.sign_csr(
+                    ca,
+                    csr,
                     profile=profile,
+                    validity=timedelta(days=form.cleaned_data['validity_days']),
                     hosts=hosts,
-                    expiry=f"{validity_hours}h",
-                    ocsp_url=ca.ocsp_responder_url if ca.ocsp_responder_url else None,
+                    ocsp_url=ca.ocsp_responder_url or None,
                 )
 
                 # Create certificate record
@@ -310,7 +303,7 @@ class CertificateCreateView(CanManageCertificatesMixin, View):
                     key_algorithm=form.cleaned_data.get('key_algorithm', KeyAlgorithm.RSA),
                     key_size=int(form.cleaned_data.get('key_size', 2048)),
                     validity_days=form.cleaned_data['validity_days'],
-                    certificate_pem=sign_result['certificate'],
+                    certificate_pem=certificate_pem,
                     csr_pem=csr if method == 'csr' else '',
                     status=CertificateStatus.ACTIVE,
                     not_before=timezone.now(),
@@ -324,7 +317,7 @@ class CertificateCreateView(CanManageCertificatesMixin, View):
                 # Parse certificate for serial number and exact dates
                 try:
                     from cryptography import x509
-                    cert = x509.load_pem_x509_certificate(sign_result['certificate'].encode())
+                    cert = x509.load_pem_x509_certificate(certificate_pem.encode())
                     certificate.serial_number = format(cert.serial_number, 'x')
                     certificate.not_before = cert.not_valid_before_utc
                     certificate.not_after = cert.not_valid_after_utc
@@ -356,8 +349,8 @@ class CertificateCreateView(CanManageCertificatesMixin, View):
                 messages.success(request, f"Certificate for '{certificate.common_name}' issued successfully!")
                 return redirect('core:certificate_detail', pk=certificate.pk)
 
-            except CFSSLError as e:
-                messages.error(request, f"CFSSL Error: {e.message}")
+            except SigningError as e:
+                messages.error(request, f"Signing error: {e.message}")
             except Exception as e:
                 messages.error(request, f"An error occurred: {str(e)}")
 
@@ -575,15 +568,16 @@ class CertificateRenewView(CanManageCertificatesMixin, View):
         if form.is_valid():
             try:
                 ca = old_certificate.ca
-                cfssl = CFSSLClient()
 
                 # Prepare hosts list
                 hosts = [form.cleaned_data['common_name']]
                 hosts.extend(form.cleaned_data['san_dns_names'])
                 hosts.extend(form.cleaned_data['san_ip_addresses'])
 
-                # Calculate expiry
-                validity_hours = form.cleaned_data['validity_days'] * 24
+                subject = issuer.build_subject(
+                    form.cleaned_data['common_name'],
+                    form.cleaned_data['organization'] or ca.organization,
+                )
 
                 # Check if user wants to reuse key
                 reuse_key = request.POST.get('reuse_key') == 'true'
@@ -594,47 +588,16 @@ class CertificateRenewView(CanManageCertificatesMixin, View):
 
                 if reuse_key and old_certificate.has_private_key:
                     # Reuse existing private key - generate new CSR with it
-                    from cryptography.hazmat.primitives.serialization import load_pem_private_key
-                    from cryptography.x509 import NameAttribute, Name, CertificateSigningRequestBuilder
-                    from cryptography.hazmat.primitives import hashes
-                    from cryptography.x509.oid import NameOID
-
-                    old_private_key = old_certificate.get_private_key()
-                    private_key = old_private_key
-
-                    # Load the existing private key
-                    loaded_key = load_pem_private_key(old_private_key.encode(), password=None)
-
-                    # Build CSR
-                    subject_attrs = [
-                        NameAttribute(NameOID.COMMON_NAME, form.cleaned_data['common_name']),
-                    ]
-                    if form.cleaned_data['organization'] or ca.organization:
-                        subject_attrs.append(
-                            NameAttribute(NameOID.ORGANIZATION_NAME, form.cleaned_data['organization'] or ca.organization)
-                        )
-
-                    csr_builder = CertificateSigningRequestBuilder()
-                    csr_builder = csr_builder.subject_name(Name(subject_attrs))
-
-                    # Sign the CSR with the existing private key
-                    csr_obj = csr_builder.sign(loaded_key, hashes.SHA256())
-
-                    # Convert CSR to PEM
-                    from cryptography.hazmat.primitives.serialization import Encoding
-                    csr = csr_obj.public_bytes(Encoding.PEM).decode()
+                    private_key = old_certificate.get_private_key()
+                    loaded_key = load_pem_private_key(private_key.encode(), password=None)
+                    csr = issuer.create_csr(loaded_key, subject)
                 else:
                     # Generate new key pair
-                    cert_request = CertificateRequest(
-                        common_name=form.cleaned_data['common_name'],
-                        organization=form.cleaned_data['organization'] or ca.organization,
-                        hosts=hosts,
-                        key_algorithm=form.cleaned_data['key_algorithm'],
-                        key_size=int(form.cleaned_data['key_size']),
+                    key = issuer.generate_private_key(
+                        form.cleaned_data['key_algorithm'], int(form.cleaned_data['key_size'])
                     )
-                    key_result = cfssl.generate_key(cert_request)
-                    private_key = key_result['private_key']
-                    csr = key_result['csr']
+                    private_key = issuer.private_key_to_pem(key)
+                    csr = issuer.create_csr(key, subject, hosts)
 
                 # Sign the CSR
                 # Determine profile based on certificate type
@@ -648,14 +611,13 @@ class CertificateRenewView(CanManageCertificatesMixin, View):
                 }
                 profile = profile_mapping.get(cert_type, 'server_tls')
 
-                sign_result = cfssl.sign(
-                    csr=csr,
-                    ca_cert=ca.certificate_pem,
-                    ca_key=ca.get_private_key(),
+                certificate_pem = issuer.sign_csr(
+                    ca,
+                    csr,
                     profile=profile,
+                    validity=timedelta(days=form.cleaned_data['validity_days']),
                     hosts=hosts,
-                    expiry=f"{validity_hours}h",
-                    ocsp_url=ca.ocsp_responder_url if ca.ocsp_responder_url else None,
+                    ocsp_url=ca.ocsp_responder_url or None,
                 )
 
                 # Create new certificate record
@@ -669,7 +631,7 @@ class CertificateRenewView(CanManageCertificatesMixin, View):
                     key_algorithm=form.cleaned_data.get('key_algorithm', KeyAlgorithm.RSA),
                     key_size=int(form.cleaned_data.get('key_size', 2048)),
                     validity_days=form.cleaned_data['validity_days'],
-                    certificate_pem=sign_result['certificate'],
+                    certificate_pem=certificate_pem,
                     status=CertificateStatus.ACTIVE,
                     not_before=timezone.now(),
                     not_after=timezone.now() + timedelta(days=form.cleaned_data['validity_days']),
@@ -682,7 +644,7 @@ class CertificateRenewView(CanManageCertificatesMixin, View):
 
                 # Parse certificate for serial number and exact dates
                 try:
-                    cert = x509.load_pem_x509_certificate(sign_result['certificate'].encode())
+                    cert = x509.load_pem_x509_certificate(certificate_pem.encode())
                     new_certificate.serial_number = format(cert.serial_number, 'x')
                     new_certificate.not_before = cert.not_valid_before_utc
                     new_certificate.not_after = cert.not_valid_after_utc
@@ -726,8 +688,8 @@ class CertificateRenewView(CanManageCertificatesMixin, View):
 
                 return redirect('core:certificate_detail', pk=new_certificate.pk)
 
-            except CFSSLError as e:
-                messages.error(request, f"CFSSL Error: {e.message}")
+            except SigningError as e:
+                messages.error(request, f"Signing error: {e.message}")
             except Exception as e:
                 messages.error(request, f"An error occurred: {str(e)}")
 
