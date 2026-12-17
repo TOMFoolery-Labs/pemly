@@ -24,6 +24,7 @@ from .certificates import (
     CertificateUnarchiveView,
     CertificateRenewView,
     CertificateDownloadView,
+    CertificatePkcs12View,
     CSRParseView,
 )
 from .approvals import (
@@ -76,6 +77,7 @@ __all__ = [
     'CertificateUnarchiveView',
     'CertificateRenewView',
     'CertificateDownloadView',
+    'CertificatePkcs12View',
     'CSRParseView',
     'CertificateRequestCreateView',
     'PendingRequestListView',

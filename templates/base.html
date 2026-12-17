@@ -206,7 +206,8 @@
   <script>
   // Loading state handler for form submissions
   document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('form').forEach(function(form) {
+    // A download leaves the page in place, so its button must stay usable.
+    document.querySelectorAll('form:not([data-download])').forEach(function(form) {
       form.addEventListener('submit', function(e) {
         const submitBtn = form.querySelector('button[type="submit"]');
         if (!submitBtn || submitBtn.disabled) return;

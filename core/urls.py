@@ -46,6 +46,8 @@ urlpatterns = [
     path('certificates/<uuid:pk>/renew/', views.CertificateRenewView.as_view(), name='certificate_renew'),
     path('certificates/<uuid:pk>/archive/', views.CertificateArchiveView.as_view(), name='certificate_archive'),
     path('certificates/<uuid:pk>/unarchive/', views.CertificateUnarchiveView.as_view(), name='certificate_unarchive'),
+    # Before the general download route, which would otherwise match it.
+    path('certificates/<uuid:pk>/download/bundle-pkcs12/', views.CertificatePkcs12View.as_view(), name='certificate_pkcs12'),
     path('certificates/<uuid:pk>/download/<str:file_type>/', views.CertificateDownloadView.as_view(), name='certificate_download'),
 
     # Certificate Request Approval Workflow
