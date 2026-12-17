@@ -61,6 +61,9 @@ The password is printed once, on the first start of an empty install. Set
 your own. Once any user exists the bootstrap is a no-op, so restarts never reset
 a password.
 
+Save it straight away: an upgrade replaces the container and its logs. If it is lost, set
+a new one with `docker compose exec app python manage.py changepassword admin`.
+
 ## Upgrades
 
 ```bash
@@ -166,38 +169,97 @@ place files by hand, run `docker compose restart traefik`.
 
 ## Keeping CA keys in an HSM or KMS
 
-By default a CA's private key is encrypted in the database with `ENCRYPTION_KEY`, so
-anyone with both the database and `.env` has the key. An HSM or KMS holds it instead
-and signs on request; Pemly stores only a reference.
+Every CA has a private key that signs its certificates. Pemly can keep it in one of
+three places:
 
-Connect AWS KMS under Settings > CA Key Storage, or set up either store in `.env` and run
-`docker compose up -d`. The settings page shows its status, and it then appears as a choice
-when you create a CA. Pemly can generate the key there, or use one you made, given its key
-ID or ARN.
+| Key storage | Set up in | Use it when |
+|---|---|---|
+| Pemly database (default) | Nothing to do | Testing, or when protecting the server and `.env` is enough |
+| AWS KMS | Settings page or `.env` | You have an AWS account and want keys nobody can copy |
+| HSM (PKCS#11) | `.env` | You own an HSM, or a policy requires one |
+
+In the database the key is encrypted with `ENCRYPTION_KEY`, so anyone with both the
+database and `.env` has the key. An HSM or KMS holds it instead and signs on request;
+Pemly stores only a reference.
 
 Worth knowing before you choose:
 
 - **It is decided when the CA is created.** An existing CA cannot be moved. Create a
   new intermediate with its key in the store and issue from that instead.
 - **The key cannot be exported**, so Pemly's backups do not contain it, and air-gapping
-  does not apply. Back the key up with the HSM's own tools.
-- **Deleting a CA in Pemly leaves its key in place** unless you tick the box to delete it,
-  which is offered for AWS KMS keys that Pemly generated. AWS then waits 30 days, during
-  which you can cancel in its console. Remove any other key from the store yourself.
+  does not apply. A restored CA works only while its key still exists in the store. Back up
+  an HSM with its own tools.
 - **OCSP signing keys stay in the database.** They sign every status response, and can
   only vouch for revocation status, not issue certificates.
 
-### HSM (PKCS#11)
+### AWS KMS
 
-```bash
-PEMLY_PKCS11_MODULE=/opt/hsm/libpkcs11.so
-PEMLY_PKCS11_TOKEN_LABEL=pemly
-PEMLY_PKCS11_PIN=...          # or PEMLY_PKCS11_PIN_FILE=/run/secrets/hsm_pin
+**1. Give Pemly limited access to AWS.** Never use your root account's access key: it
+controls the whole account and cannot be restricted. Create an IAM user (or a role, if
+Pemly runs on AWS) with this policy, replacing the region and account number:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["kms:ListKeys", "kms:CreateKey"],
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["kms:GetPublicKey", "kms:Sign", "kms:TagResource", "kms:ScheduleKeyDeletion"],
+      "Resource": "arn:aws:kms:us-east-1:111122223333:key/*"
+    }
+  ]
+}
 ```
 
-The vendor's module has to be available inside the app container. Put it, and any
-configuration it needs, in `deploy/docker/compose.hsm.yml`, and add that file to the end of
-`COMPOSE_FILE` in `.env`:
+| Permission | Needed for |
+|---|---|
+| `kms:ListKeys` | The connection check |
+| `kms:GetPublicKey`, `kms:Sign` | Every CA whose key is in KMS |
+| `kms:CreateKey`, `kms:TagResource` | Letting Pemly generate keys |
+| `kms:ScheduleKeyDeletion` | Deleting a key along with its CA (optional) |
+
+If you only use keys you made yourself, leave out the last two rows and list those keys'
+ARNs as the `Resource` of the second statement.
+
+**2. Connect Pemly.** As a Super Admin, open **Settings > CA Key Storage**, enter the region
+and the user's access key ID and secret, then choose **Test Connection** and **Save
+Connection**. With an AWS role, leave the access key ID and secret blank. No restart is
+needed.
+
+The secret is encrypted with `ENCRYPTION_KEY` and never shown again, and every change is in
+the audit log. Pemly will not save settings that fail, or that would cut off a CA already
+using KMS, unless you confirm.
+
+**3. Create a CA.** Choose **AWS KMS** under Key Storage. Pemly generates the key, unless you
+enter the ARN, key ID or alias of one you made. That key must be asymmetric with usage
+`SIGN_VERIFY`. AWS charges for each key every month until it is deleted.
+
+**Deleting a key.** Deleting a CA in Pemly leaves its key in AWS unless you tick **Also
+schedule this key for deletion in AWS**. The box appears only for keys Pemly generated that no
+other CA uses. AWS waits 30 days, during which you can cancel in its console. After that the
+CA cannot be recovered, even from a backup. Remove any other key in the AWS console.
+
+**Setting it up in `.env` instead** keeps it out of the web interface. It takes precedence and
+hides the form. Run `docker compose up -d` afterwards:
+
+```bash
+PEMLY_AWS_KMS_REGION=us-east-1
+AWS_ACCESS_KEY_ID=...         # not needed with an instance or task role
+AWS_SECRET_ACCESS_KEY=...
+```
+
+### HSM (PKCS#11)
+
+An HSM can only be set up on the server, because Pemly loads and runs the vendor's
+library.
+
+**1. Make the vendor's module available inside the app container.** Put it, and any
+configuration it needs, in `deploy/docker/compose.hsm.yml`:
 
 ```yaml
 services:
@@ -206,30 +268,26 @@ services:
       - /opt/hsm:/opt/hsm:ro
 ```
 
-The image is Debian-based, so use the vendor's Debian or glibc build. The HSM user
-needs to be able to sign and, if Pemly is to generate keys, to create key pairs. RSA
-keys sign with `CKM_RSA_PKCS` and ECDSA keys with `CKM_ECDSA`.
+The image is Debian-based, so use the vendor's Debian or glibc build.
 
-### AWS KMS
-
-A Super Admin can enter the region and access key under Settings > CA Key Storage, with no
-restart. Leave the access key blank if the server has an AWS role. The secret is encrypted
-with `ENCRYPTION_KEY`, every change is in the audit log, and Pemly warns before a change that
-would cut off a CA already using KMS.
-
-To keep it out of the web interface, set it in `.env` instead. That takes precedence and
-locks the form:
+**2. Configure it in `.env`.** Add the new file to the end of the existing `COMPOSE_FILE` line:
 
 ```bash
-PEMLY_AWS_KMS_REGION=us-east-1
-AWS_ACCESS_KEY_ID=...         # not needed with an instance or task role
-AWS_SECRET_ACCESS_KEY=...
+COMPOSE_FILE=compose.yml:compose.hsm.yml
+PEMLY_PKCS11_MODULE=/opt/hsm/libpkcs11.so
+PEMLY_PKCS11_TOKEN_LABEL=pemly
+PEMLY_PKCS11_PIN=...          # or PEMLY_PKCS11_PIN_FILE=/run/secrets/hsm_pin
 ```
 
-Pemly needs `kms:GetPublicKey` and `kms:Sign` on the CA keys, `kms:ListKeys` for the status
-check, and `kms:CreateKey` plus `kms:TagResource` only if it is to generate them. Add
-`kms:ScheduleKeyDeletion` only if you want to delete keys from Pemly. An existing key must
-be asymmetric with usage `SIGN_VERIFY`.
+The HSM user needs to be able to sign and, if Pemly is to generate keys, to create key
+pairs. RSA keys sign with `CKM_RSA_PKCS` and ECDSA keys with `CKM_ECDSA`.
+
+**3. Restart and check.** Run `docker compose up -d`, then look for **Connected** under
+Settings > CA Key Storage.
+
+**4. Create a CA.** Choose **HSM (PKCS#11)** under Key Storage. Pemly generates the key, unless
+you enter the key ID of an existing one. Deleting the CA leaves the key in the HSM; remove
+it with the vendor's tools.
 
 ## External database
 
@@ -267,7 +325,7 @@ Use the self-signed default, then `issue-cert` once the CA exists.
 ## Backups
 
 The database volume is the only durable state - all key material lives in it,
-encrypted.
+encrypted, except for CA keys held in an HSM or AWS KMS, which no Pemly backup contains.
 
 ```bash
 cd deploy/docker
@@ -305,7 +363,8 @@ missing or was not generated. Run `./bootstrap.sh init --domain <fqdn>`.
 Install a real one, or distribute your CA through the trust portal.
 
 **A CA will not sign and its key is in an HSM or KMS** - Settings > CA Key Storage
-shows whether Pemly can reach the store, and the error if it cannot.
+shows whether Pemly can reach the store, and the error if it cannot. For AWS KMS, also check
+in the AWS console that the key is enabled and not pending deletion.
 
 **ACME fails with a DNS timeout** - the challenge record is not visible to the
 public resolvers Traefik queries. Check `PEMLY_ACME_DNS_RESOLVERS`, and confirm

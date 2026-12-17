@@ -428,8 +428,8 @@ cmd_upgrade() {
         log_success "Image built"
     fi
 
-    # --remove-orphans clears containers for services this version no longer has, such
-    # as cfssl, which would otherwise keep running the old image indefinitely.
+    # --remove-orphans clears containers for services this version no longer has, which
+    # would otherwise keep running the old image indefinitely.
     docker compose up -d --remove-orphans
     log_success "Upgrade complete (migrations ran in the app entrypoint)."
 }

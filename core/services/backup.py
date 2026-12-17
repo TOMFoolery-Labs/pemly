@@ -373,7 +373,7 @@ class BackupService:
         # Restore app settings
         if data.get('app_settings'):
             for item in data['app_settings']:
-                # Backups made before CFSSL was removed carry its settings; ignore
+                # Older backups can carry settings that no longer exist; ignore
                 # anything this version has no column for.
                 known = {f.name for f in AppSettings._meta.concrete_fields}
                 fields = {k: v for k, v in item['fields'].items() if k in known}

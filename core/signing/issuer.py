@@ -1,9 +1,9 @@
 """
 Building and signing certificates.
 
-The profiles reproduce what CFSSL 1.6.5 issued for Pemly, which
-tests/signing/test_cfssl_parity.py checks against certificates CFSSL made. Change one
-deliberately, not by accident: clients already depend on these extensions.
+tests/signing/test_cfssl_parity.py compares the profiles with certificates issued by
+earlier versions. Change one deliberately, not by accident: clients already depend on
+these extensions.
 """
 
 import ipaddress
@@ -37,8 +37,8 @@ PROFILES = {
     'client_auth': Profile((ExtendedKeyUsageOID.CLIENT_AUTH,)),
     'email_protection': Profile((ExtendedKeyUsageOID.EMAIL_PROTECTION,)),
     'document_signing': Profile(key_encipherment=False),
-    # CFSSL did not know the smart card usage and dropped it without an error, so
-    # certificates it issued under this profile carry clientAuth alone.
+    # Certificates issued under this profile by earlier versions lack the smart card
+    # usage and carry clientAuth alone.
     'user_authentication': Profile(
         (ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SMARTCARD_LOGON)
     ),
@@ -53,7 +53,7 @@ def generate_private_key(algorithm: str, size: int):
 
 
 def private_key_to_pem(key) -> str:
-    # The PKCS#1 / SEC1 form CFSSL returned, so downloads do not change format.
+    # PKCS#1 / SEC1, as in earlier versions, so downloads do not change format.
     return key.private_bytes(Encoding.PEM, PrivateFormat.TraditionalOpenSSL, NoEncryption()).decode()
 
 
