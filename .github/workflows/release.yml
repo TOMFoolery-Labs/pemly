@@ -90,6 +90,11 @@ jobs:
       - name: Write checksums
         run: cd packages && sha256sum -- * > ../SHA256SUMS && cat ../SHA256SUMS
 
+      # Image names are lowercase, and the image's tag has no "v".
+      - name: Name the image
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -119,4 +124,4 @@ jobs:
             For Proxmox, `pemly-proxmox_*.tar.zst` is a ready-made container template. See
             [Proxmox](https://github.com/${{ github.repository }}/blob/main/deploy/README.md#proxmox).
 
-            Container image: `ghcr.io/${{ github.repository }}:${{ github.ref_name }}`
+            Container image: `${{ steps.image.outputs.name }}`
