@@ -203,36 +203,33 @@ Worth knowing before you choose:
 ### AWS KMS
 
 **1. Give Pemly limited access to AWS.** Never use your root account's access key: it
-controls the whole account and cannot be restricted. Create an IAM user (or a role, if
-Pemly runs on AWS) with this policy, replacing the region and account number:
+controls the whole account and cannot be restricted. A script creates an IAM user that can
+only do what Pemly needs:
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": ["kms:ListKeys", "kms:CreateKey"],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": ["kms:GetPublicKey", "kms:Sign", "kms:TagResource", "kms:ScheduleKeyDeletion"],
-      "Resource": "arn:aws:kms:us-east-1:111122223333:key/*"
-    }
-  ]
-}
-```
+1. In Pemly, as a Super Admin, open **Settings > CA Key Storage** and expand **Need an access
+   key?** to copy the script. It is also [in the repository](../templates/settings/aws_kms_setup.sh).
+2. Sign in to the AWS console as an administrator, pick the region that will hold the CA keys
+   and open **CloudShell**.
+3. Paste the script. It prints the region, access key ID and secret access key.
 
-| Permission | Needed for |
-|---|---|
-| `kms:ListKeys` | The connection check |
-| `kms:GetPublicKey`, `kms:Sign` | Every CA whose key is in KMS |
-| `kms:CreateKey`, `kms:TagResource` | Letting Pemly generate keys |
-| `kms:ScheduleKeyDeletion` | Deleting a key along with its CA (optional) |
+If Pemly runs on an EC2 instance, change `FOR` at the top to `ec2-role`. The script then
+creates a role, so there is no access key to look after.
 
-If you only use keys you made yourself, leave out the last two rows and list those keys'
-ARNs as the `Resource` of the second statement.
+To replace the access key later, run the script again. It makes a second key and shows how to
+delete the first once Pemly uses the new one.
+
+The permissions, if you would rather set them up yourself from the policy in the script:
+
+| Permission | Needed for | Limited to |
+|---|---|---|
+| `kms:ListKeys` | The connection check | One region |
+| `kms:GetPublicKey`, `kms:Sign` | Every CA whose key is in KMS | Signing keys in that region |
+| `kms:CreateKey`, `kms:TagResource` | Letting Pemly generate keys | Signing keys, and the tag `CreatedBy=pemly` |
+| `kms:ScheduleKeyDeletion` | Deleting a key along with its CA (optional) | Signing keys, with the full 30-day wait |
+
+Keys that encrypt other data in the account are out of reach. If you only use keys you made
+yourself, remove the `CreateSigningKeys`, `LabelThem` and `DeleteThem` statements, and list
+those keys' ARNs as the `Resource` of `SignWithThem`.
 
 **2. Connect Pemly.** As a Super Admin, open **Settings > CA Key Storage**, enter the region
 and the user's access key ID and secret, then choose **Test Connection** and **Save
