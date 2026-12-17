@@ -376,7 +376,7 @@ PEMLY automatically generates deployment-ready certificate bundles for common we
 - **Nginx Bundle** - Certificate + intermediate chain (ready for `ssl_certificate` directive)
 - **Apache Bundle** - Certificate + intermediate chain (ready for `SSLCertificateFile` directive)
 - **HAProxy/All-in-One** - Private key + certificate + chain in a single PEM file
-- **PKCS#12 (.p12)** - Binary format for Windows IIS, Java keystores, and browsers (also includes the root CA, and has no password)
+- **PKCS#12 (.p12)** - Binary format for Windows IIS, Java keystores, and browsers (also includes the root CA). You choose a password when you download it. For a Mac, iPhone or older Windows, pick that option on the download page, or the import fails with a wrong password error
 
 These bundles include any intermediate CA certificates and are ready to deploy without additional configuration.
 

@@ -2,14 +2,22 @@ import json
 from datetime import timedelta
 
 from cryptography import x509
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.serialization import (
+    BestAvailableEncryption,
+    PrivateFormat,
+    load_pem_private_key,
+    pkcs12,
+)
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.generic import DetailView, ListView
 
 from core.models import (
@@ -707,7 +715,7 @@ class CertificateDownloadView(LoginRequiredMixin, View):
     """Download certificate files."""
 
     # File types whose output contains the certificate's private key.
-    PRIVATE_KEY_FILE_TYPES = {'key', 'bundle-pem', 'bundle-pkcs12'}
+    PRIVATE_KEY_FILE_TYPES = {'key', 'bundle-pem'}
 
     def get(self, request, pk, file_type):
         # Role-based scoping: Certificate Requesters can only reach their own certificates.
@@ -785,54 +793,117 @@ class CertificateDownloadView(LoginRequiredMixin, View):
             content = '\n'.join([certificate.get_private_key(), certificate.get_server_chain_pem()])
             filename = f"{filename_base}-bundle.pem"
             content_type = 'application/x-pem-file'
-        elif file_type == 'bundle-pkcs12':
-            # PKCS#12 bundle (binary format for Windows, Java, etc.)
-            if not certificate.has_private_key:
-                messages.error(request, "PKCS#12 bundle requires private key.")
-                return redirect('core:certificate_detail', pk=pk)
-
-            from cryptography.hazmat.backends import default_backend
-            from cryptography.hazmat.primitives import serialization
-            from cryptography.hazmat.primitives.serialization import pkcs12
-            from cryptography import x509
-
-            # Load certificate
-            cert_obj = x509.load_pem_x509_certificate(
-                certificate.certificate_pem.encode(),
-                default_backend()
-            )
-
-            # Load private key
-            private_key_pem = certificate.get_private_key()
-            private_key = serialization.load_pem_private_key(
-                private_key_pem.encode(),
-                password=None,
-                backend=default_backend()
-            )
-
-            # Load the full CA chain, root included
-            ca_certs = [
-                x509.load_pem_x509_certificate(ca.certificate_pem.encode())
-                for ca in certificate.ca.get_chain()
-            ]
-
-            # Create PKCS#12 bundle (no password for simplicity)
-            p12 = pkcs12.serialize_key_and_certificates(
-                name=certificate.common_name.encode(),
-                key=private_key,
-                cert=cert_obj,
-                cas=ca_certs,
-                encryption_algorithm=serialization.NoEncryption()
-            )
-
-            content = p12
-            filename = f"{filename_base}.p12"
-            content_type = 'application/x-pkcs12'
         else:
             messages.error(request, "Invalid file type.")
             return redirect('core:certificate_detail', pk=pk)
 
         response = HttpResponse(content, content_type=content_type)
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class Pkcs12Form(forms.Form):
+    """The password that protects a downloaded PKCS#12 file."""
+
+    MODERN, COMPATIBLE = 'modern', 'compatible'
+
+    password = forms.CharField(
+        min_length=12, max_length=128, strip=False, widget=forms.PasswordInput,
+        help_text="At least 12 characters. Pemly does not keep it, so save it somewhere safe.",
+    )
+    confirm_password = forms.CharField(max_length=128, strip=False, widget=forms.PasswordInput)
+    encryption = forms.ChoiceField(
+        label="Where will you use it?",
+        choices=[
+            (MODERN, 'Current Windows, Linux, Java or Firefox (strongest encryption)'),
+            (COMPATIBLE, 'Mac, iPhone or older Windows (older encryption)'),
+        ],
+        help_text="If a device says the password is wrong when it is not, use the second option.",
+    )
+
+    def clean_password(self):
+        password = self.cleaned_data['password']
+        # Programs disagree on how to encode anything else, and then reject the password.
+        if not (password.isascii() and password.isprintable()):
+            raise forms.ValidationError("Use only unaccented letters, digits, spaces and symbols.")
+        return password
+
+    def clean(self):
+        data = super().clean()
+        if 'password' in data and data['password'] != data.get('confirm_password'):
+            self.add_error('confirm_password', "The passwords do not match.")
+        return data
+
+    def encryption_algorithm(self):
+        password = self.cleaned_data['password'].encode()
+        if self.cleaned_data['encryption'] == self.MODERN:
+            return BestAvailableEncryption(password)
+        # The only combination macOS can import. It rejects AES, and a SHA-256 MAC.
+        return (
+            PrivateFormat.PKCS12.encryption_builder()
+            .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC)
+            .hmac_hash(hashes.SHA1())
+            .build(password)
+        )
+
+
+@method_decorator(sensitive_post_parameters('password', 'confirm_password'), name='dispatch')
+class CertificatePkcs12View(LoginRequiredMixin, View):
+    """Download a certificate, its key and its CA chain as a password-protected PKCS#12 file."""
+
+    template_name = 'certificates/pkcs12.html'
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        # Same limits as CertificateDownloadView: own certificates only for Requesters,
+        # and no private keys for read-only users.
+        self.certificate = get_object_or_404(get_certificates_for_user(request.user), pk=kwargs['pk'])
+        problem = None
+        if user_is_read_only(request.user):
+            problem = "You do not have permission to download private key material."
+        elif not self.certificate.has_private_key:
+            problem = "PKCS#12 bundle requires private key."
+        if problem:
+            messages.error(request, problem)
+            return redirect('core:certificate_detail', pk=self.certificate.pk)
+        return super().dispatch(request, *args, **kwargs)
+
+    def show(self, request, form):
+        return render(request, self.template_name, {'certificate': self.certificate, 'form': form})
+
+    def get(self, request, pk):
+        return self.show(request, Pkcs12Form())
+
+    def post(self, request, pk):
+        form = Pkcs12Form(request.POST)
+        if not form.is_valid():
+            return self.show(request, form)
+
+        certificate = self.certificate
+        content = pkcs12.serialize_key_and_certificates(
+            name=certificate.common_name.encode(),
+            key=load_pem_private_key(certificate.get_private_key().encode(), password=None),
+            cert=x509.load_pem_x509_certificate(certificate.certificate_pem.encode()),
+            # The full chain, root included
+            cas=[
+                x509.load_pem_x509_certificate(ca.certificate_pem.encode())
+                for ca in certificate.ca.get_chain()
+            ],
+            encryption_algorithm=form.encryption_algorithm(),
+        )
+        AuditLog.log(
+            action=AuditLog.Action.CERT_DOWNLOADED,
+            resource_type='certificate',
+            resource_id=certificate.id,
+            resource_name=certificate.common_name,
+            user=request.user,
+            details={'file_type': 'bundle-pkcs12', 'encryption': form.cleaned_data['encryption']},
+            ip_address=get_client_ip(request),
+            user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
+        )
+        filename = certificate.common_name.replace(' ', '_').replace('*', 'wildcard') + '.p12'
+        response = HttpResponse(content, content_type='application/x-pkcs12')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
 

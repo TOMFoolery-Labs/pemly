@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+
+{% block title %}Download PKCS#12{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto">
+  <div class="mb-8">
+    <h1 class="text-2xl font-semibold text-slate-900">Download PKCS#12</h1>
+    <p class="mt-1 text-sm text-slate-500">
+      One file with the private key, certificate and CA chain for <strong>{{ certificate.common_name }}</strong>
+    </p>
+  </div>
+
+  <div class="card">
+    <div class="card-body">
+      <form method="post" class="space-y-6" autocomplete="off" data-download>
+        {% csrf_token %}
+        <p class="text-sm text-slate-600">
+          The file contains the private key, so it needs a password. You will be asked for it
+          when you import the file.
+        </p>
+        <div>
+          <label for="id_password" class="form-label">Password</label>
+          <input type="password" name="password" id="id_password" required minlength="12" maxlength="128"
+                 autocomplete="new-password"
+                 class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg">
+          <p class="form-help">{{ form.password.help_text }}</p>
+          {% if form.password.errors %}<p class="form-error">{{ form.password.errors.0 }}</p>{% endif %}
+        </div>
+        <div>
+          <label for="id_confirm_password" class="form-label">Confirm password</label>
+          <input type="password" name="confirm_password" id="id_confirm_password" required maxlength="128"
+                 autocomplete="new-password"
+                 class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg">
+          {% if form.confirm_password.errors %}<p class="form-error">{{ form.confirm_password.errors.0 }}</p>{% endif %}
+        </div>
+        <div>
+          <label for="id_encryption" class="form-label">{{ form.encryption.label }}</label>
+          <select name="encryption" id="id_encryption"
+                  class="form-input mt-1 block w-full px-3 py-2 border border-slate-300 rounded-lg">
+            {% for value, label in form.encryption.field.choices %}
+            <option value="{{ value }}" {% if form.encryption.value == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <p class="form-help">{{ form.encryption.help_text }}</p>
+          {% if form.encryption.errors %}<p class="form-error">{{ form.encryption.errors.0 }}</p>{% endif %}
+        </div>
+        <div class="flex items-center gap-4">
+          <button type="submit" class="btn-primary">Download</button>
+          <a href="{% url 'core:certificate_detail' pk=certificate.pk %}" class="btn-secondary">Back</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
