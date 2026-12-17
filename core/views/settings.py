@@ -8,6 +8,9 @@ from django.views import View
 from core.models import AppSettings
 from core.permissions import AdminOrSuperAdminRequiredMixin
 from core.signing import SigningError, available_backends
+from core.signing.aws_kms import managed_by_environment
+
+from .key_storage import KmsSettingsForm
 
 
 class AppSettingsForm(forms.ModelForm):
@@ -145,21 +148,28 @@ def key_store_status() -> list[dict]:
     return stores
 
 
+def settings_context(request) -> dict:
+    """Everything the settings page needs. Only Super Admins get the AWS KMS form."""
+    settings_obj = AppSettings.get()
+    context = {
+        'form': AppSettingsForm(instance=settings_obj),
+        'settings': settings_obj,
+        'key_stores': key_store_status(),
+        'kms_managed_by_environment': managed_by_environment(),
+        'version': settings.VERSION,
+    }
+    if request.user.profile.role == 'super_admin' and not managed_by_environment():
+        context['kms_form'] = KmsSettingsForm(stored=settings_obj)
+    return context
+
+
 class SettingsView(AdminOrSuperAdminRequiredMixin, View):
     """View for managing application settings (Administrators and Super Admins only)."""
 
     template_name = 'settings/index.html'
 
     def get(self, request):
-        settings_obj = AppSettings.get()
-        form = AppSettingsForm(instance=settings_obj)
-
-        return render(request, self.template_name, {
-            'form': form,
-            'settings': settings_obj,
-            'key_stores': key_store_status(),
-            'version': settings.VERSION,
-        })
+        return render(request, self.template_name, settings_context(request))
 
     def post(self, request):
         settings_obj = AppSettings.get()
@@ -171,12 +181,7 @@ class SettingsView(AdminOrSuperAdminRequiredMixin, View):
 
             return redirect('core:settings')
 
-        return render(request, self.template_name, {
-            'form': form,
-            'settings': settings_obj,
-            'key_stores': key_store_status(),
-            'version': settings.VERSION,
-        })
+        return render(request, self.template_name, {**settings_context(request), 'form': form})
 
 
 class SendTestEmailView(AdminOrSuperAdminRequiredMixin, View):

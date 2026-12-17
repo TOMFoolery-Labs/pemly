@@ -170,9 +170,10 @@ By default a CA's private key is encrypted in the database with `ENCRYPTION_KEY`
 anyone with both the database and `.env` has the key. An HSM or KMS holds it instead
 and signs on request; Pemly stores only a reference.
 
-Configure a store in `.env`, run `docker compose up -d`, and check its status under
-Settings > CA Key Storage. It then appears as a choice when you create a CA. Pemly
-can generate the key there, or use one you made, given its key ID or ARN.
+Connect AWS KMS under Settings > CA Key Storage, or set up either store in `.env` and run
+`docker compose up -d`. The settings page shows its status, and it then appears as a choice
+when you create a CA. Pemly can generate the key there, or use one you made, given its key
+ID or ARN.
 
 Worth knowing before you choose:
 
@@ -208,6 +209,14 @@ needs to be able to sign and, if Pemly is to generate keys, to create key pairs.
 keys sign with `CKM_RSA_PKCS` and ECDSA keys with `CKM_ECDSA`.
 
 ### AWS KMS
+
+A Super Admin can enter the region and access key under Settings > CA Key Storage, with no
+restart. Leave the access key blank if the server has an AWS role. The secret is encrypted
+with `ENCRYPTION_KEY`, every change is in the audit log, and Pemly warns before a change that
+would cut off a CA already using KMS.
+
+To keep it out of the web interface, set it in `.env` instead. That takes precedence and
+locks the form:
 
 ```bash
 PEMLY_AWS_KMS_REGION=us-east-1

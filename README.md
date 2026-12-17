@@ -318,7 +318,7 @@ Access Django admin at http://localhost:8000/admin/ for troubleshooting and low-
 | `DATABASE_URL` | Database connection URL | `sqlite:///db.sqlite3` |
 | `ENCRYPTION_KEY` | Fernet key for encrypting private keys | Required |
 | `PEMLY_PKCS11_MODULE`, `PEMLY_PKCS11_TOKEN_LABEL`, `PEMLY_PKCS11_PIN` (or `_PIN_FILE`) | Offer an HSM for CA keys | Empty |
-| `PEMLY_AWS_KMS_REGION` | Offer AWS KMS for CA keys | Empty |
+| `PEMLY_AWS_KMS_REGION` | Offer AWS KMS for CA keys. Overrides and locks the web settings | Empty |
 | `USE_X_FORWARDED_PROTO` | Trust the proxy's protocol header | `true` (prod) |
 | `SECURE_SSL_REDIRECT` | Redirect HTTP to HTTPS | `true` (prod) |
 | `PEMLY_DOMAIN` | Hostname the site is served on; used by compose | Required |

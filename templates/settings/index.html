@@ -35,12 +35,11 @@
         {% endfor %}
       </dl>
       <p class="mt-4 text-sm text-slate-500">
-        {% if key_stores %}
-        Choose where a CA's private key lives when you create the CA.
-        {% else %}
-        To keep CA private keys in an HSM or AWS KMS, configure one in the server's environment.
-        {% endif %}
+        Choose where a CA's private key lives when you create the CA. It cannot be moved later.
+        An HSM is set up in the server's environment.
+        {% if kms_managed_by_environment %}So is AWS KMS on this server, so it cannot be changed here.{% elif not kms_form %}A Super Admin can connect AWS KMS here.{% endif %}
       </p>
+      {% if kms_form %}{% include 'settings/_kms.html' %}{% endif %}
     </div>
   </div>
 

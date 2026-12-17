@@ -892,6 +892,7 @@ class AuditLog(models.Model):
         # API key actions
         API_KEY_CREATED = 'api_key_created', 'API Key Created'
         API_KEY_DELETED = 'api_key_deleted', 'API Key Deleted'
+        KEY_STORAGE_CHANGED = 'key_storage_changed', 'CA Key Storage Settings Changed'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -1091,6 +1092,25 @@ class AppSettings(models.Model):
         help_text="Days before expiration to send warnings (e.g., [30, 14, 7])"
     )
 
+    # AWS KMS, for CA keys. Ignored when PEMLY_AWS_KMS_REGION is set.
+    kms_region = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        help_text="AWS region of the CA keys; blank turns AWS KMS off"
+    )
+    kms_access_key_id = models.CharField(
+        max_length=128,
+        blank=True,
+        default='',
+        help_text="AWS access key ID; blank uses the server's own AWS role"
+    )
+    kms_secret_access_key_encrypted = models.TextField(
+        blank=True,
+        default='',
+        help_text="Encrypted AWS secret access key"
+    )
+
     # Metadata
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1202,6 +1222,25 @@ class AppSettings(models.Model):
             raise ValueError("ENCRYPTION_KEY not configured")
         f = Fernet(settings.ENCRYPTION_KEY.encode())
         return f.decrypt(self.ses_secret_access_key_encrypted.encode()).decode()
+
+    def set_kms_secret_access_key(self, plaintext: str) -> None:
+        """Encrypt and store the AWS KMS secret access key."""
+        if not plaintext:
+            self.kms_secret_access_key_encrypted = ''
+            return
+        if not settings.ENCRYPTION_KEY:
+            raise ValueError("ENCRYPTION_KEY not configured")
+        f = Fernet(settings.ENCRYPTION_KEY.encode())
+        self.kms_secret_access_key_encrypted = f.encrypt(plaintext.encode()).decode()
+
+    def get_kms_secret_access_key(self) -> str:
+        """Decrypt and return the AWS KMS secret access key."""
+        if not self.kms_secret_access_key_encrypted:
+            return ""
+        if not settings.ENCRYPTION_KEY:
+            raise ValueError("ENCRYPTION_KEY not configured")
+        f = Fernet(settings.ENCRYPTION_KEY.encode())
+        return f.decrypt(self.kms_secret_access_key_encrypted.encode()).decode()
 
     @classmethod
     def get(cls) -> "AppSettings":

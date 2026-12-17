@@ -35,6 +35,7 @@ from .approvals import (
 )
 from .audit import AuditLogView
 from .settings import SettingsView, SendTestEmailView
+from .key_storage import KeyStorageTestView, KeyStorageView
 from .backup import BackupView, RestoreUploadView, RestoreConfirmView
 from .profiles import (
     ProfileListView,
@@ -84,6 +85,8 @@ __all__ = [
     'AuditLogView',
     'SettingsView',
     'SendTestEmailView',
+    'KeyStorageView',
+    'KeyStorageTestView',
     'ProfileListView',
     'ProfileCreateView',
     'ProfileEditView',

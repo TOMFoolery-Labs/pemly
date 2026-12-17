@@ -1,0 +1,92 @@
+<div class="border-t mt-6 pt-6" id="kms-settings">
+  <h3 class="text-md font-medium text-slate-900">AWS KMS Connection</h3>
+  <p class="mt-1 text-sm text-slate-500">
+    Lets you keep a CA's private key in AWS KMS instead of Pemly's database.
+  </p>
+
+  {% if kms_problems %}
+  <div class="mt-4 p-4 rounded-lg border border-red-200 bg-red-50 text-sm text-red-700">
+    <p class="font-medium">{% if kms_turning_off %}AWS KMS is still in use. Nothing was changed.{% else %}These settings have a problem and were not saved.{% endif %}</p>
+    <ul class="mt-2 list-disc list-inside space-y-1 break-words">
+      {% for problem in kms_problems %}<li>{{ problem }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <form method="post" action="{% url 'core:key_storage' %}" id="kms-form" class="mt-4 space-y-4" autocomplete="off">
+    {% csrf_token %}
+    <div>
+      <label for="{{ kms_form.region.id_for_label }}" class="form-label">{{ kms_form.region.label }}</label>
+      {{ kms_form.region }}
+      {% if kms_form.region.errors %}<p class="form-error">{{ kms_form.region.errors.0 }}</p>{% endif %}
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="{{ kms_form.access_key_id.id_for_label }}" class="form-label">{{ kms_form.access_key_id.label }}</label>
+        {{ kms_form.access_key_id }}
+        {% if kms_form.access_key_id.errors %}<p class="form-error">{{ kms_form.access_key_id.errors.0 }}</p>{% endif %}
+      </div>
+      <div>
+        <label for="{{ kms_form.secret_access_key.id_for_label }}" class="form-label">{{ kms_form.secret_access_key.label }}</label>
+        {{ kms_form.secret_access_key }}
+        {% if kms_form.secret_access_key.errors %}<p class="form-error">{{ kms_form.secret_access_key.errors.0 }}</p>{% endif %}
+      </div>
+    </div>
+    <p class="form-help">
+      If Pemly runs on AWS with a role that can use KMS, leave the access key ID and secret blank.
+      Otherwise use a key limited to KMS, not your root account's.
+    </p>
+    {% if kms_problems and not kms_turning_off %}
+    <label class="flex items-center gap-2 text-sm text-slate-900">
+      <input type="checkbox" name="confirm" class="h-4 w-4 text-blue-600 border-slate-300 rounded">
+      Save anyway
+    </label>
+    {% if kms_form.data.secret_access_key %}
+    <p class="form-help">Enter the secret access key again before saving.</p>
+    {% endif %}
+    {% endif %}
+    <p id="kms-test-result" class="text-sm break-words" role="status" hidden></p>
+    <div class="flex items-center gap-3">
+      <button type="submit" class="btn-primary" data-loading-text="Connecting...">Save Connection</button>
+      <button type="button" id="kms-test" class="btn-secondary">Test Connection</button>
+    </div>
+  </form>
+
+  {% if settings.kms_region %}
+  <form method="post" action="{% url 'core:key_storage' %}" class="mt-4 space-y-3">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="disable">
+    {% if kms_turning_off %}
+    <label class="flex items-center gap-2 text-sm text-slate-900">
+      <input type="checkbox" name="confirm" class="h-4 w-4 text-blue-600 border-slate-300 rounded" required>
+      Turn it off anyway
+    </label>
+    {% endif %}
+    <button type="submit" class="btn-danger" data-loading-text="Turning off...">Turn Off AWS KMS</button>
+  </form>
+  {% endif %}
+</div>
+
+<script>
+document.getElementById('kms-test').addEventListener('click', async function() {
+  const form = document.getElementById('kms-form');
+  const result = document.getElementById('kms-test-result');
+  const show = (text, colour) => {
+    result.textContent = text;
+    result.className = 'text-sm break-words ' + colour;
+    result.hidden = false;
+  };
+  this.disabled = true;
+  show('Testing...', 'text-slate-500');
+  try {
+    const response = await fetch('{% url "core:key_storage_test" %}', {method: 'POST', body: new FormData(form)});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (data.ok) show('Connected. Nothing has been saved yet.', 'text-green-600');
+    else show(data.problems.join(' '), 'text-red-600');
+  } catch (error) {
+    show('The test could not be run. Reload the page and try again.', 'text-red-600');
+  }
+  this.disabled = false;
+});
+</script>
