@@ -682,6 +682,11 @@ class Certificate(models.Model):
         chain_parts.append(self.ca.get_chain_pem())
         return '\n'.join(part for part in chain_parts if part)
 
+    def get_server_chain_pem(self) -> str:
+        """Return cert → intermediate(s), without the root, as servers should send it."""
+        intermediates = self.ca.get_chain()[:-1]
+        return '\n'.join([self.certificate_pem, *(ca.certificate_pem for ca in intermediates)])
+
     def revoke(self, reason: str = RevocationReason.UNSPECIFIED) -> None:
         """Mark the certificate as revoked."""
         self.status = CertificateStatus.REVOKED

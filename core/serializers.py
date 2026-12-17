@@ -106,7 +106,7 @@ class CertificateCreateSerializer(serializers.Serializer):
         help_text="Subject Alternative Names - IP addresses"
     )
     san_email_addresses = serializers.ListField(
-        child=serializers.CharField(),
+        child=serializers.EmailField(),
         required=False,
         allow_empty=True,
         help_text="Subject Alternative Names - Email addresses"

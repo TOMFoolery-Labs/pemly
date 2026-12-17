@@ -128,6 +128,7 @@ class CertificateViewSet(viewsets.ModelViewSet):
             hosts = [common_name]
             hosts.extend(serializer.validated_data.get('san_dns_names', []))
             hosts.extend(serializer.validated_data.get('san_ip_addresses', []))
+            hosts.extend(serializer.validated_data.get('san_email_addresses', []))
 
             validity_days = serializer.validated_data['validity_days']
 
@@ -208,6 +209,7 @@ class CertificateViewSet(viewsets.ModelViewSet):
                     'validity_days': certificate.validity_days,
                     'san_dns_names': certificate.san_dns_names,
                     'san_ip_addresses': certificate.san_ip_addresses,
+                    'san_email_addresses': certificate.san_email_addresses,
                     'signing_ca': ca.name,
                     'signing_ca_id': str(ca.id),
                 },
@@ -320,14 +322,9 @@ class CertificateViewSet(viewsets.ModelViewSet):
                 'format': 'pem'
             })
         elif format_type == 'chain':
-            # Build certificate chain
-            chain_parts = [certificate.certificate_pem]
-            ca = certificate.ca
-            while ca.parent_ca:
-                chain_parts.append(ca.certificate_pem)
-                ca = ca.parent_ca
+            # Intermediates included, root left out
             return Response({
-                'chain': '\n'.join(chain_parts),
+                'chain': certificate.get_server_chain_pem(),
                 'format': 'pem'
             })
         else:

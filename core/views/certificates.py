@@ -541,7 +541,10 @@ class CertificateRenewView(CanManageCertificatesMixin, View):
             'certificate_type': old_certificate.type,
             'common_name': old_certificate.common_name,
             'organization': old_certificate.organization,
-            'san_dns_names': '\n'.join(old_certificate.san_dns_names),
+            # The form has no email field; addresses entered here are recognised as such.
+            'san_dns_names': '\n'.join(
+                dict.fromkeys(old_certificate.san_dns_names + old_certificate.san_email_addresses)
+            ),
             'san_ip_addresses': '\n'.join(old_certificate.san_ip_addresses),
             'key_algorithm': old_certificate.key_algorithm,
             'key_size': old_certificate.key_size,
@@ -759,14 +762,7 @@ class CertificateDownloadView(LoginRequiredMixin, View):
                 messages.error(request, "Bundle requires private key. Use CSR-based download instead.")
                 return redirect('core:certificate_detail', pk=pk)
 
-            # Get cert + intermediate chain (without root)
-            chain_parts = [certificate.certificate_pem]
-            ca = certificate.ca
-            while ca.parent_ca:
-                chain_parts.append(ca.certificate_pem)
-                ca = ca.parent_ca
-
-            content = '\n'.join(chain_parts)
+            content = certificate.get_server_chain_pem()
             filename = f"{filename_base}-nginx-bundle.crt"
             content_type = 'application/x-pem-file'
         elif file_type == 'bundle-apache':
@@ -776,13 +772,7 @@ class CertificateDownloadView(LoginRequiredMixin, View):
                 return redirect('core:certificate_detail', pk=pk)
 
             # Apache format is same as nginx (cert + intermediates)
-            chain_parts = [certificate.certificate_pem]
-            ca = certificate.ca
-            while ca.parent_ca:
-                chain_parts.append(ca.certificate_pem)
-                ca = ca.parent_ca
-
-            content = '\n'.join(chain_parts)
+            content = certificate.get_server_chain_pem()
             filename = f"{filename_base}-apache-bundle.crt"
             content_type = 'application/x-pem-file'
         elif file_type == 'bundle-pem':
@@ -792,18 +782,7 @@ class CertificateDownloadView(LoginRequiredMixin, View):
                 messages.error(request, "Bundle requires private key. Use CSR-based download instead.")
                 return redirect('core:certificate_detail', pk=pk)
 
-            parts = [
-                certificate.get_private_key(),
-                certificate.certificate_pem,
-            ]
-
-            # Add intermediate chain
-            ca = certificate.ca
-            while ca.parent_ca:
-                parts.append(ca.certificate_pem)
-                ca = ca.parent_ca
-
-            content = '\n'.join(parts)
+            content = '\n'.join([certificate.get_private_key(), certificate.get_server_chain_pem()])
             filename = f"{filename_base}-bundle.pem"
             content_type = 'application/x-pem-file'
         elif file_type == 'bundle-pkcs12':
@@ -814,6 +793,7 @@ class CertificateDownloadView(LoginRequiredMixin, View):
 
             from cryptography.hazmat.backends import default_backend
             from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.serialization import pkcs12
             from cryptography import x509
 
             # Load certificate
@@ -830,23 +810,18 @@ class CertificateDownloadView(LoginRequiredMixin, View):
                 backend=default_backend()
             )
 
-            # Load CA chain
-            ca_certs = []
-            ca = certificate.ca
-            while ca:
-                ca_cert = x509.load_pem_x509_certificate(
-                    ca.certificate_pem.encode(),
-                    default_backend()
-                )
-                ca_certs.append(ca_cert)
-                ca = ca.parent_ca if hasattr(ca, 'parent_ca') else None
+            # Load the full CA chain, root included
+            ca_certs = [
+                x509.load_pem_x509_certificate(ca.certificate_pem.encode())
+                for ca in certificate.ca.get_chain()
+            ]
 
             # Create PKCS#12 bundle (no password for simplicity)
-            p12 = serialization.pkcs12.serialize_key_and_certificates(
+            p12 = pkcs12.serialize_key_and_certificates(
                 name=certificate.common_name.encode(),
                 key=private_key,
                 cert=cert_obj,
-                cas=ca_certs if ca_certs else None,
+                cas=ca_certs,
                 encryption_algorithm=serialization.NoEncryption()
             )
 
