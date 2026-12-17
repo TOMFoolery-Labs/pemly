@@ -1,0 +1,17 @@
+[Unit]
+Description=Email warnings about expiring Pemly certificates
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/etc/pemly/pemly.env
+
+[Service]
+Type=oneshot
+User=pemly
+Group=pemly
+WorkingDirectory=/usr/lib/pemly/app
+ExecStart=/usr/lib/pemly/bin/pemly-python manage.py send_expiration_warnings
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

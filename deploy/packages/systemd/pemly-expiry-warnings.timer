@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily check for expiring Pemly certificates
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

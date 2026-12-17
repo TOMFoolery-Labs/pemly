@@ -1,7 +1,15 @@
 # Deploying Pemly
 
-Pemly ships as a Docker Compose stack. The host needs Docker and nothing else -
-no Python, Node, nginx, certbot or PostgreSQL installation.
+There are three ways to run Pemly:
+
+| | Docker | [Linux packages](#linux-packages) | [Proxmox template](#proxmox) |
+|---|---|---|---|
+| You need | Docker | PostgreSQL 14+ and a reverse proxy | Proxmox VE |
+| HTTPS | Included (Traefik) | Your own nginx, Apache, Caddy or other proxy | Included (nginx) |
+| Choose it when | You want everything set up for you | You cannot run Docker, or already have a database and proxy | You run Proxmox |
+
+Everything up to [Linux packages](#linux-packages) is about Docker. The Docker host needs
+Docker and nothing else - no Python, Node, nginx, certbot or PostgreSQL installation.
 
 ```
         :80/:443
@@ -336,7 +344,187 @@ Store the `.env` copy separately from the dump and treat it as a secret. Restore
 gunzip -c pemly-2026-01-01.sql.gz | docker compose exec -T db psql -U pemly -d pemly
 ```
 
+## Linux packages
+
+For Debian 12+, Ubuntu 22.04+, Red Hat Enterprise Linux 9+ (and Rocky, Alma and similar) and
+Arch, on x86-64 and 64-bit ARM. The package includes its own Python, so it does not depend
+on the distribution's version. You provide PostgreSQL 14 or newer and a reverse proxy.
+
+### Install
+
+**1. Install PostgreSQL**, unless you have a server elsewhere.
+
+```bash
+# Debian, Ubuntu
+sudo apt install postgresql
+
+# Red Hat and relatives
+sudo dnf module enable postgresql:16      # version 9 only: its default, 13, is too old
+sudo dnf install postgresql-server
+sudo postgresql-setup --initdb
+sudo systemctl enable --now postgresql
+
+# Arch
+sudo pacman -S postgresql
+sudo -u postgres initdb -D /var/lib/postgres/data
+sudo systemctl enable --now postgresql
+```
+
+**2. Install Pemly.** Download the package for your system from the
+[releases page](https://github.com/TOMFoolery-Labs/pemly/releases), then:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+
+sudo apt install ./pemly_*.deb            # Debian, Ubuntu
+sudo dnf install ./pemly-*.rpm            # Red Hat and relatives
+sudo pacman -U pemly-*.pkg.tar.zst        # Arch
+```
+
+**3. Set it up.** This writes `/etc/pemly/pemly.env`, creates the database, starts Pemly and
+shows the administrator's password once:
+
+```bash
+sudo pemly setup --domain pki.example.com
+```
+
+Add `--proxy nginx` (or `apache` or `caddy`) to also run that proxy's
+[setup script](#reverse-proxy). For a database on another server, add `--database-url -` and enter its
+`postgres://user:password@host/name` address when asked.
+
+> **Back up `/etc/pemly/pemly.env`.** It holds `ENCRYPTION_KEY`, which decrypts every private
+> key in the database and cannot be regenerated. Removing the package never deletes it.
+
+**4. Put a reverse proxy in front.** Pemly listens on `127.0.0.1:8000` without encryption,
+and you cannot log in until a proxy serves it over HTTPS.
+
+**5. Check it.** This visits the public address and explains anything the proxy gets wrong:
+
+```bash
+sudo pemly check
+```
+
+### Reverse proxy
+
+Use any proxy you like. `/usr/share/pemly/proxy` has an example for nginx, Apache, Caddy,
+HAProxy and Traefik. For the first three there is also an optional script, which configures a
+proxy you have already installed:
+
+```bash
+sudo /usr/share/pemly/proxy/setup-nginx.sh --cert /path/cert.pem --key /path/key.pem
+```
+
+Without `--cert` and `--key` it uses a temporary self-signed certificate. The script adds one
+file for Pemly and reloads the proxy. If the proxy does not accept the change, the script
+undoes it. It does not edit your other configuration or overwrite a file you have changed.
+`--print` shows the configuration without changing anything, and `--help` lists every option.
+
+- **Apache on Debian and Ubuntu:** the script also enables the modules it needs.
+- **Caddy:** `--acme` gets a Let's Encrypt certificate. If your Caddyfile does not import a
+  directory, `--add-import` adds the line for that.
+- **Red Hat and relatives:** SELinux stops web servers from connecting to Pemly. The script
+  tells you so, and `--allow-selinux-connect` allows it, for every site on the server.
+
+Any other proxy has to:
+
+| Do this | Otherwise |
+|---|---|
+| Pass on the original `Host` header | Pemly rejects requests and forms |
+| Set `X-Forwarded-Proto` to `https` | The login page redirects forever |
+| Set `X-Forwarded-For` to the visitor's address, or append it | The audit log records the wrong address, or one the visitor made up |
+| Leave encoded slashes (`%2F`) in URLs alone | Some OCSP requests fail |
+
+**A proxy on another machine:** use `pemly setup --listen 10.0.0.5:8000`, or change
+`PEMLY_LISTEN` later. The connection is not encrypted and Pemly trusts whatever connects, so
+firewall the port so that only the proxy can reach it.
+
+**Two proxies in a row**, such as a load balancer and then nginx: the audit log records the
+address that the last one sees, which is the first proxy's. Configure the last one to pass on
+the visitor's real address, for example with nginx's `real_ip` module.
+
+### A web certificate from Pemly's own CA
+
+Once you have created a CA, Pemly can issue the certificate for its own website:
+
+```bash
+sudo pemly issue-cert
+sudo /usr/share/pemly/proxy/setup-nginx.sh --cert /etc/pemly/tls/tls.crt --key /etc/pemly/tls/tls.key
+```
+
+It is valid for 397 days. To renew it, run `pemly issue-cert` again and reload the proxy.
+
+### Day to day
+
+| Task | Command |
+|---|---|
+| See the logs | `journalctl -u pemly` |
+| Apply changes to `/etc/pemly/pemly.env` | `sudo systemctl restart pemly` |
+| Set a new password | `sudo pemly manage changepassword admin` |
+| Run any other management command | `sudo pemly manage ...` |
+| Upgrade | Install the newer package. Pemly restarts and updates its database |
+| Back up the database | `sudo -u postgres pg_dump --no-owner --no-acl pemly \| gzip > pemly.sql.gz` |
+
+Expiry warnings are sent daily by `pemly-expiry-warnings.timer`, once email is set up in
+Settings.
+
+[CA keys in an HSM or AWS KMS](#keeping-ca-keys-in-an-hsm-or-kms) work as described above,
+except that the settings go in `/etc/pemly/pemly.env` and the HSM's library needs no container
+volume. The `pemly` user must be able to read the library and its configuration.
+
+### Building the packages
+
+```bash
+make packages                                                    # needs only Docker
+deploy/packages/test/run.sh debian:13 dist/pemly_*.deb           # install and use one
+```
+
+The bundled Python and its checksums are pinned in `deploy/packages/Dockerfile`. Security fixes
+for Python reach these installations only through a new Pemly release.
+
+## Proxmox
+
+A container template: Debian 13 with Pemly, PostgreSQL and nginx installed. Each container
+makes its own keys and passwords, so the template itself holds no secrets.
+
+**1. Download the template.** In Proxmox, open a storage that holds container templates, then
+**CT Templates > Download from URL**. Use the address of `pemly-proxmox_*_amd64.tar.zst` from the
+[releases page](https://github.com/TOMFoolery-Labs/pemly/releases) (`arm64` on ARM hosts). To
+verify it, choose SHA-256 and paste its line from `SHA256SUMS`, without the file name.
+
+**2. Create a container** from it with **Create CT**:
+
+- **Hostname:** the full name people will use, such as `pki.example.com`.
+- **Unprivileged container** and **Nesting:** leave both ticked. Debian's services need nesting.
+- **Disk and memory:** 8 GB and 2 GB are a reasonable start.
+- **Network:** a fixed address, or a DHCP reservation. Point the host name to it in DNS.
+
+**3. Set it up.** Start the container, open its **Console**, log in as `root` with the password
+you chose, and run:
+
+```bash
+pemly setup --proxy nginx
+```
+
+It asks for the host name and shows the administrator's password once. You can then log in at
+`https://` and that name. Browsers warn about the temporary certificate until you replace it
+with [your own](#reverse-proxy) or [one from Pemly](#a-web-certificate-from-pemlys-own-ca).
+
+From here on it is an ordinary Debian server with the [Linux package](#linux-packages)
+installed, and everything in that section applies. In particular:
+
+- **Upgrade Pemly** by installing the newer `.deb` inside the container. Do not replace the
+  container with a newer template: the database is in it.
+- **Upgrade Debian** with `apt update && apt upgrade`. This is not automatic.
+- **Proxmox backups of this container contain both the database and `ENCRYPTION_KEY`**, which is
+  everything needed to read your CA keys. Encrypt them and restrict who can restore them. The
+  same goes for snapshots and clones.
+
+To build the template, run `make proxmox-template`, which needs only Docker. To test it, run
+`deploy/proxmox/test/run.sh dist/pemly-proxmox_*.tar.zst`.
+
 ## Migrating from a systemd installation
+
+This is for the installer used before version 0.11, not for the Linux packages.
 
 ```bash
 sudo bash deploy/migrate-from-systemd.sh

@@ -1,0 +1,24 @@
+# Pemly behind Traefik, for the file provider (--providers.file.directory).
+# Change the host name, the certificate paths, and the address if PEMLY_LISTEN differs.
+# Expects an entry point named "websecure" on port 443.
+#
+# If Traefik runs in a container, 127.0.0.1 is the container itself. Set PEMLY_LISTEN to an
+# address the container can reach, use it here, and firewall it from everything else.
+
+http:
+  routers:
+    pemly:
+      rule: Host(`pki.example.com`)
+      entryPoints: [websecure]
+      service: pemly
+      tls: {}
+  services:
+    pemly:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8000
+
+tls:
+  certificates:
+    - certFile: /etc/pemly/proxy/selfsigned.crt
+      keyFile: /etc/pemly/proxy/selfsigned.key
