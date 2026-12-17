@@ -1,0 +1,94 @@
+name: Packages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # The release workflow runs this too, and publishes what it built and tested.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the scripts
+        run: |
+          shellcheck -x -P SCRIPTDIR deploy/packages/build.sh deploy/packages/proxy/setup-*.sh \
+            deploy/packages/scripts/*.sh deploy/packages/bin/* deploy/packages/test/*.sh
+
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(sed -n "s/^VERSION = '\(.*\)'$/\1/p" pkife/settings/base.py)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::The tag is ${GITHUB_REF_NAME}, but VERSION in pkife/settings/base.py is ${version}"
+            exit 1
+          fi
+
+  build:
+    needs: lint
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-latest}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the packages
+        run: deploy/packages/build.sh ${{ matrix.arch }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist/
+          # Already compressed.
+          compression-level: 0
+
+  # Boots each distribution with systemd, then installs, sets up, puts behind each proxy,
+  # upgrades and removes the package.
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - rockylinux/rockylinux:9
+          - rockylinux/rockylinux:10
+          - archlinux:latest
+        arch: [amd64]
+        runner: [ubuntu-latest]
+        include:
+          - {image: 'debian:13', arch: arm64, runner: ubuntu-24.04-arm}
+          - {image: 'rockylinux/rockylinux:9', arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist
+
+      - name: Install and use it on ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          case "${IMAGE}" in
+            debian*|ubuntu*) package=(dist/*.deb) ;;
+            rocky*)          package=(dist/*.rpm) ;;
+            *)               package=(dist/*.pkg.tar.zst) ;;
+          esac
+          deploy/packages/test/run.sh "${IMAGE}" "${package[0]}"

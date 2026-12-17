@@ -54,6 +54,8 @@ pemly/
 │   │   └── ocsp.py        # OCSP responses
 │   ├── management/        # Django management commands
 │   │   └── commands/
+│   │       ├── check_proxy.py
+│   │       ├── create_first_admin.py
 │   │       ├── issue_web_cert.py
 │   │       └── send_expiration_warnings.py
 │   ├── templatetags/      # Custom template tags
@@ -68,6 +70,7 @@ pemly/
 ├── deploy/                # Deployment
 │   ├── install.sh         # One-command installer (installs Docker, starts the stack)
 │   ├── migrate-from-systemd.sh
+│   ├── packages/          # .deb, .rpm and pacman packages, and proxy setup scripts
 │   └── docker/
 │       ├── Dockerfile
 │       ├── bootstrap.sh   # Secret generation, TLS mode, lifecycle commands
@@ -126,6 +129,23 @@ This updates the code, refreshes the image and restarts; migrations run
 automatically. Your `.env`, database and certificates are untouched.
 `bootstrap.sh upgrade` on its own only refreshes the image - it does not update
 the checkout it builds from.
+
+### Without Docker
+
+There are packages for Debian, Ubuntu, Red Hat and Arch on the
+[releases page](https://github.com/TOMFoolery-Labs/pemly/releases), starting with the next
+release. You provide PostgreSQL and a reverse proxy such as nginx:
+
+```bash
+sudo apt install ./pemly_*.deb
+sudo pemly setup --domain pki.example.com
+sudo /usr/share/pemly/proxy/setup-nginx.sh      # optional; also for Apache and Caddy
+sudo pemly check
+```
+
+See [Linux packages](deploy/README.md#linux-packages).
+
+### More
 
 See [deploy/README.md](deploy/README.md) for TLS options, air-gapped installs,
 external databases, and migrating from an older systemd installation.
@@ -839,7 +859,7 @@ All emails use professional HTML templates with plain text fallback for maximum 
 
 ### Expiration Warnings
 
-Certificate expiration warnings are sent by a management command. Pemly does not schedule it, so set up a daily job to run it.
+Certificate expiration warnings are sent by a management command. The Linux packages run it daily. With Docker, set up a daily job to run it.
 
 **Manual execution:** (with Docker, put `docker compose exec app` in front)
 

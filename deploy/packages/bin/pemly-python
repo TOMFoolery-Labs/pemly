@@ -1,0 +1,20 @@
+#!/bin/sh
+# Runs the bundled Python with Pemly's settings. Everything that runs Pemly starts here, so
+# the service, the timer and the `pemly` command cannot drift apart.
+export PEMLY_ENV_FILE=/etc/pemly/pemly.env
+export DJANGO_SETTINGS_MODULE=pkife.settings.production
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONUNBUFFERED=1
+
+# The bundled Python does not know where this system keeps its trusted CAs. Without this,
+# sending mail over TLS fails, and a company CA added to the system is not trusted.
+if [ -z "${SSL_CERT_FILE:-}" ]; then
+    for bundle in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do
+        if [ -r "$bundle" ]; then
+            export SSL_CERT_FILE="$bundle"
+            break
+        fi
+    done
+fi
+
+exec /usr/lib/pemly/python/bin/python3 "$@"

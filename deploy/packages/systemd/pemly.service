@@ -1,0 +1,48 @@
+[Unit]
+Description=Pemly certificate manager
+Documentation=https://github.com/TOMFoolery-Labs/pemly
+After=network-online.target postgresql.service
+Wants=network-online.target
+# Written by `pemly setup`.
+ConditionPathExists=/etc/pemly/pemly.env
+# The database may come up long after this does, so never stop retrying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=pemly
+Group=pemly
+WorkingDirectory=/usr/lib/pemly/app
+StateDirectory=pemly
+StateDirectoryMode=0750
+UMask=0027
+ExecStartPre=/usr/lib/pemly/bin/pemly-python manage.py migrate --noinput --verbosity 0
+ExecStart=/usr/lib/pemly/bin/pemly-python -m gunicorn --config /usr/lib/pemly/gunicorn.conf.py pkife.wsgi:application
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+# Covers migrations after an upgrade.
+TimeoutStartSec=15min
+
+# An HSM's library runs inside this process and may need its devices and files in /var, so
+# PrivateDevices and ProtectSystem=strict are left off.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+# Pemly behind Caddy. Add it to /etc/caddy/Caddyfile, or to a file that imports.
+# Change the host name, and the address if PEMLY_LISTEN differs.
+#
+# "tls internal" uses a certificate from Caddy's own CA, which browsers warn about.
+# - For your own certificate:  tls /path/cert.pem /path/key.pem
+# - For Let's Encrypt, on a public host name: remove the line
+
+pki.example.com {
+	tls internal
+	reverse_proxy 127.0.0.1:8000
+}

@@ -1,0 +1,20 @@
+# Pemly behind HAProxy. Add these sections to /etc/haproxy/haproxy.cfg.
+# Change the host name, the certificate path, and the address if PEMLY_LISTEN differs.
+
+frontend pemly
+    mode http
+    bind :80
+    # One file holding the certificate, any intermediates, and the private key.
+    bind :443 ssl crt /etc/haproxy/pemly.pem ssl-min-ver TLSv1.2
+    http-request redirect scheme https code 301 unless { ssl_fc }
+
+    # Replace whatever the visitor sent, so the audit log cannot be fooled.
+    http-request set-header X-Forwarded-Proto https
+    http-request set-header X-Forwarded-For %[src]
+
+    use_backend pemly if { hdr(host),field(1,:) -i pki.example.com }
+
+backend pemly
+    mode http
+    timeout server 120s
+    server pemly 127.0.0.1:8000 check
