@@ -47,10 +47,14 @@ pemly/
 │   ├── forms.py           # Certificate request forms
 │   ├── issuance.py        # Issues certificates for approved requests
 │   ├── permissions.py     # RBAC permission mixins
+│   ├── signing/           # Certificate signing, and CA keys in an HSM or AWS KMS
 │   ├── services/          # Service layer
-│   │   └── email.py       # Email notification service
+│   │   ├── backup.py      # Backup and restore
+│   │   ├── email.py       # Email notification service
+│   │   └── ocsp.py        # OCSP responses
 │   ├── management/        # Django management commands
 │   │   └── commands/
+│   │       ├── issue_web_cert.py
 │   │       └── send_expiration_warnings.py
 │   ├── templatetags/      # Custom template tags
 │   │   └── core_tags.py
@@ -58,6 +62,7 @@ pemly/
 │       ├── approvals.py   # Certificate approval workflow
 │       ├── ca.py
 │       ├── certificates.py
+│       ├── key_storage.py # AWS KMS connection settings
 │       ├── settings.py    # Settings and email configuration
 │       └── ...
 ├── deploy/                # Deployment
@@ -135,7 +140,8 @@ external databases, and migrating from an older systemd installation.
 ### 1. Clone and Set Up Python Environment
 
 ```bash
-cd pkife
+git clone https://github.com/TOMFoolery-Labs/pemly.git
+cd pemly
 python -m venv venv
 source venv/bin/activate
 pip install -r requirements-dev.txt   # runtime + test tooling, hash-pinned
@@ -314,9 +320,9 @@ Access Django admin at http://localhost:8000/admin/ for troubleshooting and low-
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `DJANGO_SECRET_KEY` | Django secret key | Required |
-| `DJANGO_DEBUG` | Debug mode | `True` (dev) |
+| `DJANGO_SETTINGS_MODULE` | Settings file to use; this decides debug mode | `pkife.settings.development` for `manage.py`, `pkife.settings.production` in the image |
 | `DJANGO_ALLOWED_HOSTS` | Allowed hosts | `localhost,127.0.0.1` |
-| `DATABASE_URL` | Database connection URL | `sqlite:///db.sqlite3` |
+| `DATABASE_URL` | Database connection URL (production settings only; development always uses SQLite) | `sqlite:///db.sqlite3` |
 | `ENCRYPTION_KEY` | Fernet key for encrypting private keys | Required |
 | `PEMLY_PKCS11_MODULE`, `PEMLY_PKCS11_TOKEN_LABEL`, `PEMLY_PKCS11_PIN` (or `_PIN_FILE`) | Offer an HSM for CA keys | Empty |
 | `PEMLY_AWS_KMS_REGION` | Offer AWS KMS for CA keys. Overrides and locks the web settings | Empty |
@@ -452,7 +458,7 @@ curl -X POST https://pemly.example.com/api/v1/certificates/<cert-id>/revoke/ \
 
 **Download certificate:**
 ```bash
-curl https://pemly.example.com/api/v1/certificates/<cert-id>/download/?format=pem \
+curl "https://pemly.example.com/api/v1/certificates/<cert-id>/download/?output_format=pem" \
   -H "Authorization: ApiKey pemly_abc123_..."
 ```
 
@@ -464,7 +470,7 @@ curl https://pemly.example.com/api/v1/certificates/<cert-id>/download/?format=pe
 | `/api/v1/certificates/` | POST | Issue a new certificate |
 | `/api/v1/certificates/<id>/` | GET | Get certificate details |
 | `/api/v1/certificates/<id>/revoke/` | POST | Revoke a certificate |
-| `/api/v1/certificates/<id>/download/` | GET | Download certificate (PEM, chain) |
+| `/api/v1/certificates/<id>/download/` | GET | Download certificate as JSON (`output_format=pem` or `chain`) |
 | `/api/v1/cas/` | GET | List certificate authorities |
 | `/api/v1/cas/<id>/` | GET | Get CA details |
 | `/api/v1/requests/` | GET | List certificate requests |
@@ -512,7 +518,7 @@ For authenticating users and devices to services.
 
 **Configuration:**
 - Common Name: Username or device identifier
-- SANs: Email addresses or additional identifiers
+- SANs: Email addresses or additional identifiers, in the DNS Names box
 
 #### Email Protection (S/MIME)
 For signing and encrypting email messages.
@@ -526,7 +532,7 @@ For signing and encrypting email messages.
 **Configuration:**
 - Common Name: User's full name (e.g., `John Smith`)
 - Organization: Your company name
-- SANs: User's email address(es) in Email field
+- SANs: User's email address(es), one per line in the DNS Names box
 
 **Client Setup:**
 - **Outlook:** Settings > Account Settings > Change > More Settings > Security > Import certificate
@@ -559,7 +565,6 @@ For digitally signing PDF documents and files.
 For strong authentication using hardware tokens and smart cards.
 
 **Use cases:**
-- Windows domain login with smart cards
 - YubiKey authentication
 - PIV/CAC cards for government/defense
 - Hardware-backed VPN authentication
@@ -569,21 +574,14 @@ For strong authentication using hardware tokens and smart cards.
 **Configuration:**
 - Common Name: User's full name or username (e.g., `john.doe` or `John Doe`)
 - Organization: Your company name
-- UPN (optional): Add as SAN for Active Directory integration
 
 **Client Setup:**
-- **Windows Domain:** Deploy CA certificate via Group Policy (GPO)
-  - Computer Configuration > Policies > Windows Settings > Security Settings > Public Key Policies > Trusted Root CAs
-  - Import user certificate to smart card or YubiKey using certutil or vendor tools
+- **Windows:** Deploy the CA certificate via Group Policy, then import the user certificate to the smart card or YubiKey using certutil or vendor tools
 - **YubiKey:** Use YubiKey Manager or `ykman` CLI to import certificate
 - **Smart Cards:** Use manufacturer's tools to write certificate to card
 - **macOS:** Import CA to System Keychain, user cert to smart card via Keychain Access
 
-**Active Directory Integration:**
-1. Deploy CA certificate to Trusted Root CAs via GPO
-2. Issue user certificates with UPN in Subject Alternative Name (format: `username@domain.com`)
-3. Enable smart card logon in Active Directory Users and Computers
-4. Configure workstations to require smart card login (optional)
+**Active Directory:** Pemly cannot add a User Principal Name (UPN) to a certificate, and drops one found in a CSR. Windows domain logon that identifies users by UPN therefore does not work with these certificates.
 
 **Hardware Requirements:**
 - Smart card reader (USB or built-in)
@@ -686,7 +684,7 @@ PEMLY automatically generates and caches CRLs for each Certificate Authority.
 **CRL Features:**
 - Automatic generation when certificates are revoked
 - 24-hour validity period with 6-hour cache
-- DER and PEM formats available
+- Served in DER format
 - RFC 5280 compliant
 
 **Accessing CRLs:**
@@ -696,13 +694,9 @@ Each CA has a dedicated CRL endpoint:
 https://your-pemly-instance/ca/<ca-id>/crl/
 ```
 
-Add this URL to the CRL Distribution Point (CDP) extension when issuing certificates.
+Pemly does not write this URL into the certificates it issues, so clients that should check the CRL need to be given it.
 
-**Manual CRL Refresh:**
-
-CRLs are cached for performance. To force a refresh:
-1. Navigate to the CA detail page
-2. Click "Refresh CRL"
+The CRL is refreshed whenever a certificate is revoked, and when it is requested after the 6-hour cache expires.
 
 ### OCSP Responder
 
@@ -711,7 +705,7 @@ PEMLY includes a built-in OCSP (Online Certificate Status Protocol) responder fo
 **Configuring OCSP:**
 
 1. Navigate to a CA's detail page
-2. Click "Configure OCSP"
+2. Click "OCSP Configuration"
 3. Click "Generate OCSP Certificate"
 4. Set the OCSP responder URL (e.g., `https://your-pemly-instance/ocsp/<ca-id>/`)
 5. Save settings
@@ -728,7 +722,7 @@ PEMLY includes a built-in OCSP (Online Certificate Status Protocol) responder fo
 https://your-pemly-instance/ocsp/<ca-id>/
 ```
 
-Include this URL in the Authority Information Access (AIA) extension when issuing certificates.
+Once the responder URL is saved, certificates issued by that CA include it automatically. Certificates issued earlier do not have it.
 
 **Testing OCSP:**
 
@@ -845,9 +839,9 @@ All emails use professional HTML templates with plain text fallback for maximum 
 
 ### Expiration Warnings
 
-Certificate expiration warnings are sent automatically via a Django management command that should be run daily via cron or systemd timer.
+Certificate expiration warnings are sent by a management command. Pemly does not schedule it, so set up a daily job to run it.
 
-**Manual execution:**
+**Manual execution:** (with Docker, put `docker compose exec app` in front)
 
 ```bash
 # Check for expiring certificates and send warnings
@@ -860,54 +854,15 @@ python manage.py send_expiration_warnings --dry-run
 python manage.py send_expiration_warnings --force
 ```
 
-**Setup cron job (runs daily at 9 AM):**
+**Run it daily at 9 AM:**
 
 ```bash
-crontab -e
+sudo crontab -e
 # Add:
-0 9 * * * cd /path/to/pemly && /path/to/venv/bin/python manage.py send_expiration_warnings
+0 9 * * * cd /opt/pemly/deploy/docker && docker compose exec -T app python manage.py send_expiration_warnings
 ```
 
-**Setup systemd timer (recommended for production):**
-
-Create `/etc/systemd/system/pemly-expiration-warnings.service`:
-
-```ini
-[Unit]
-Description=PEMLY PKI Certificate Expiration Warnings
-After=network.target
-
-[Service]
-Type=oneshot
-User=pemly
-WorkingDirectory=/opt/pemly
-ExecStart=/opt/pemly/venv/bin/python manage.py send_expiration_warnings
-StandardOutput=journal
-StandardError=journal
-```
-
-Create `/etc/systemd/system/pemly-expiration-warnings.timer`:
-
-```ini
-[Unit]
-Description=Daily PEMLY PKI expiration warnings
-Requires=pemly-expiration-warnings.service
-
-[Timer]
-OnCalendar=daily
-OnCalendar=09:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-Enable and start:
-
-```bash
-sudo systemctl enable pemly-expiration-warnings.timer
-sudo systemctl start pemly-expiration-warnings.timer
-```
+Change the path if Pemly is installed elsewhere. From a local checkout without Docker, run `python manage.py send_expiration_warnings` in the virtual environment instead.
 
 **Warning Behavior:**
 
