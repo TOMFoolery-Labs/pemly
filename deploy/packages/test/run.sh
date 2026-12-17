@@ -26,10 +26,17 @@ docker run -d --name "${NAME}" --privileged --cgroupns=private --tmpfs /run \
     "${IMAGE}" sh -c "${BOOT} && exec /sbin/init" >/dev/null
 
 echo "Booting ${IMAGE}..."
-for attempt in $(seq 1 180); do
+# Includes downloading systemd, which a slow mirror can drag out.
+for attempt in $(seq 1 420); do
     state="$(docker exec "${NAME}" systemctl is-system-running 2>/dev/null || true)"
     [[ "${state}" == running || "${state}" == degraded ]] && break
-    [[ "${attempt}" -lt 180 ]] || { docker logs "${NAME}" | tail -n 30; echo "Did not boot"; exit 1; }
+    if [[ "${attempt}" -eq 420 ]]; then
+        echo "Did not boot. State: ${state:-none}. Running:"
+        docker top "${NAME}" || true
+        docker logs "${NAME}" 2>&1 | tail -n 30
+        docker exec "${NAME}" systemctl list-jobs --no-pager || true
+        exit 1
+    fi
     sleep 1
 done
 
