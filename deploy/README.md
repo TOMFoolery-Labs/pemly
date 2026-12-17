@@ -1,12 +1,12 @@
 # Deploying Pemly
 
-There are two ways to run Pemly:
+There are three ways to run Pemly:
 
-| | Docker | [Linux packages](#linux-packages) |
-|---|---|---|
-| You need | Docker | PostgreSQL 14+ and a reverse proxy |
-| HTTPS | Included (Traefik) | Your own nginx, Apache, Caddy or other proxy |
-| Choose it when | You want everything set up for you | You cannot run Docker, or already have a database and proxy |
+| | Docker | [Linux packages](#linux-packages) | [Proxmox template](#proxmox) |
+|---|---|---|---|
+| You need | Docker | PostgreSQL 14+ and a reverse proxy | Proxmox VE |
+| HTTPS | Included (Traefik) | Your own nginx, Apache, Caddy or other proxy | Included (nginx) |
+| Choose it when | You want everything set up for you | You cannot run Docker, or already have a database and proxy | You run Proxmox |
 
 Everything up to [Linux packages](#linux-packages) is about Docker. The Docker host needs
 Docker and nothing else - no Python, Node, nginx, certbot or PostgreSQL installation.
@@ -391,7 +391,8 @@ shows the administrator's password once:
 sudo pemly setup --domain pki.example.com
 ```
 
-For a database on another server, add `--database-url -` and enter its
+Add `--proxy nginx` (or `apache` or `caddy`) to also run that proxy's
+[setup script](#reverse-proxy). For a database on another server, add `--database-url -` and enter its
 `postgres://user:password@host/name` address when asked.
 
 > **Back up `/etc/pemly/pemly.env`.** It holds `ENCRYPTION_KEY`, which decrypts every private
@@ -482,6 +483,47 @@ deploy/packages/test/run.sh debian:13 dist/pemly_*.deb           # install and u
 
 The bundled Python and its checksums are pinned in `deploy/packages/Dockerfile`. Security fixes
 for Python reach these installations only through a new Pemly release.
+
+## Proxmox
+
+A container template: Debian 13 with Pemly, PostgreSQL and nginx installed. Each container
+makes its own keys and passwords, so the template itself holds no secrets.
+
+**1. Download the template.** In Proxmox, open a storage that holds container templates, then
+**CT Templates > Download from URL**. Use the address of `pemly-proxmox_*_amd64.tar.zst` from the
+[releases page](https://github.com/TOMFoolery-Labs/pemly/releases) (`arm64` on ARM hosts). To
+verify it, choose SHA-256 and paste its line from `SHA256SUMS`, without the file name.
+
+**2. Create a container** from it with **Create CT**:
+
+- **Hostname:** the full name people will use, such as `pki.example.com`.
+- **Unprivileged container** and **Nesting:** leave both ticked. Debian's services need nesting.
+- **Disk and memory:** 8 GB and 2 GB are a reasonable start.
+- **Network:** a fixed address, or a DHCP reservation. Point the host name to it in DNS.
+
+**3. Set it up.** Start the container, open its **Console**, log in as `root` with the password
+you chose, and run:
+
+```bash
+pemly setup --proxy nginx
+```
+
+It asks for the host name and shows the administrator's password once. You can then log in at
+`https://` and that name. Browsers warn about the temporary certificate until you replace it
+with [your own](#reverse-proxy) or [one from Pemly](#a-web-certificate-from-pemlys-own-ca).
+
+From here on it is an ordinary Debian server with the [Linux package](#linux-packages)
+installed, and everything in that section applies. In particular:
+
+- **Upgrade Pemly** by installing the newer `.deb` inside the container. Do not replace the
+  container with a newer template: the database is in it.
+- **Upgrade Debian** with `apt update && apt upgrade`. This is not automatic.
+- **Proxmox backups of this container contain both the database and `ENCRYPTION_KEY`**, which is
+  everything needed to read your CA keys. Encrypt them and restrict who can restore them. The
+  same goes for snapshots and clones.
+
+To build the template, run `make proxmox-template`, which needs only Docker. To test it, run
+`deploy/proxmox/test/run.sh dist/pemly-proxmox_*.tar.zst`.
 
 ## Migrating from a systemd installation
 
