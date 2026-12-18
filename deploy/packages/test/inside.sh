@@ -40,7 +40,7 @@ install() {
 
 echo "127.0.0.1 ${DOMAIN}" >> /etc/hosts
 [[ "${FAMILY}" != arch ]] || pacman -Syu --noconfirm --needed diffutils >/dev/null
-[[ "${FAMILY}" != rhel ]] || dnf install -y -q epel-release diffutils iproute >/dev/null
+[[ "${FAMILY}" != rhel ]] || dnf install -y -q epel-release diffutils iproute openssl >/dev/null
 
 # -----------------------------------------------------------------------------
 step "Install"
