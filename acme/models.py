@@ -21,6 +21,18 @@ def new_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def _command_line_safe(size: int) -> str:
+    """
+    A random token that can be given to a command as it is.
+
+    One starting with "-" is read by certbot and others as an option, not a value.
+    """
+    while True:
+        token = secrets.token_urlsafe(size)
+        if token[0].isalnum():
+            return token
+
+
 class Issuer(models.Model):
     """Turns ACME on for one CA. A CA without one, or with it disabled, issues nothing here."""
 
@@ -71,8 +83,8 @@ class EnrollmentKey(models.Model):
     @classmethod
     def generate(cls, **fields) -> tuple['EnrollmentKey', str]:
         """Create a key, returning it with the secret, which cannot be read back later."""
-        secret = secrets.token_urlsafe(32)
-        key = cls(key_id=secrets.token_urlsafe(12), **fields)
+        secret = _command_line_safe(32)
+        key = cls(key_id=_command_line_safe(12), **fields)
         key.secret_encrypted = Fernet(settings.ENCRYPTION_KEY.encode()).encrypt(secret.encode()).decode()
         key.save()
         return key, secret
