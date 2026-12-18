@@ -1,6 +1,7 @@
 """The page where administrators manage ACME."""
 
 import re
+import secrets
 
 import pytest
 from cryptography.hazmat.primitives.serialization import Encoding
@@ -105,6 +106,19 @@ def test_an_administrator_sets_it_up_and_a_client_gets_a_certificate(admin, ca, 
     actions = set(AuditLog.objects.values_list('action', flat=True))
     assert {'acme_settings_changed', 'acme_key_created', 'acme_account_created', 'cert_issued'} <= actions
     assert secret not in str(list(AuditLog.objects.values_list('details', flat=True)))
+
+
+def test_keys_can_be_passed_on_a_command_line(issuer, owner, monkeypatch):
+    """certbot reads a value that starts with a dash as an option, and stops."""
+    real = secrets.token_urlsafe
+    # The secret is made first, then the key ID
+    tokens = iter(['-6abc', '_x', real(32).lstrip('-_') + 'A', '-kid', 'Kid12345'])
+    monkeypatch.setattr(secrets, 'token_urlsafe', lambda size: next(tokens))
+
+    key, secret = EnrollmentKey.generate(issuer=issuer, name='k', allowed_names=['a.example.com'], created_by=owner)
+
+    assert key.key_id == 'Kid12345'
+    assert secret[0].isalnum() and len(secret) > 40
 
 
 def test_the_secret_is_not_stored_readably(admin, ca):
