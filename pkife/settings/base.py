@@ -4,6 +4,7 @@ Base Django settings for pkife project.
 Common settings shared between development and production.
 """
 
+import ipaddress
 import os
 from pathlib import Path
 
@@ -44,6 +45,19 @@ PKCS11_PIN_FILE = os.environ.get('PEMLY_PKCS11_PIN_FILE', '')
 AWS_KMS_REGION = os.environ.get('PEMLY_AWS_KMS_REGION', '')
 AWS_KMS_ENDPOINT_URL = os.environ.get('PEMLY_AWS_KMS_ENDPOINT_URL', '')
 
+# ACME server (acme/). Proving control of a name makes Pemly connect to the machine with that
+# name. It never connects to loopback or link-local addresses; list further networks it must
+# stay away from here, such as a management network: PEMLY_ACME_SERVER_BLOCKED_NETWORKS=10.0.9.0/24,...
+# (The PEMLY_ACME_* settings without SERVER are for Pemly's own web certificate, in Docker.)
+ACME_BLOCKED_NETWORKS = [
+    ipaddress.ip_network(network.strip())
+    for network in os.environ.get('PEMLY_ACME_SERVER_BLOCKED_NETWORKS', '').split(',') if network.strip()
+]
+# Checks run outside the request, so that a slow machine cannot hold up a web worker.
+ACME_VALIDATE_IN_BACKGROUND = True
+ACME_ORDERS_PER_ACCOUNT_PER_HOUR = int(os.environ.get('PEMLY_ACME_SERVER_ORDERS_PER_HOUR') or '60')
+ACME_ACCOUNTS_PER_KEY_PER_HOUR = int(os.environ.get('PEMLY_ACME_SERVER_REGISTRATIONS_PER_HOUR') or '30')
+
 # Application definition
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -58,6 +72,7 @@ INSTALLED_APPS = [
     # Local apps
     'core',
     'accounts',
+    'acme',
 ]
 
 MIDDLEWARE = [

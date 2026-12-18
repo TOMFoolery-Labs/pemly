@@ -19,6 +19,8 @@ urlpatterns = [
     # OpenAPI schema and documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='api-docs'),
+    # ACME clients (certbot, Caddy, cert-manager...)
+    path('acme/', include('acme.urls')),
     # Web interface
     path('', include('core.urls')),
 ]

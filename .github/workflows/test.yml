@@ -133,3 +133,9 @@ jobs:
           bash -n deploy/install.sh
           bash -n deploy/docker/bootstrap.sh
           bash -n deploy/docker/entrypoint.sh
+
+      # certbot, acme.sh and Caddy get, renew and revoke certificates from this image.
+      - name: Get certificates with real ACME clients
+        env:
+          IMAGE: pemly:ci
+        run: tests/acme/clients/run.sh

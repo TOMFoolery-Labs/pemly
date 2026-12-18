@@ -924,6 +924,12 @@ class AuditLog(models.Model):
         API_KEY_CREATED = 'api_key_created', 'API Key Created'
         API_KEY_DELETED = 'api_key_deleted', 'API Key Deleted'
         KEY_STORAGE_CHANGED = 'key_storage_changed', 'CA Key Storage Settings Changed'
+        # ACME
+        ACME_SETTINGS_CHANGED = 'acme_settings_changed', 'ACME Settings Changed'
+        ACME_KEY_CREATED = 'acme_key_created', 'ACME Enrollment Key Created'
+        ACME_KEY_REVOKED = 'acme_key_revoked', 'ACME Enrollment Key Revoked'
+        ACME_ACCOUNT_CREATED = 'acme_account_created', 'ACME Client Registered'
+        ACME_ACCOUNT_DEACTIVATED = 'acme_account_deactivated', 'ACME Client Deactivated'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)

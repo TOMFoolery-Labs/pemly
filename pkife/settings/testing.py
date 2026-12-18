@@ -28,6 +28,10 @@ ENCRYPTION_KEY = 'dGVzdGluZ2VuY3J5cHRpb25rZXkxMjM0NTY3ODkwMTI='
 PKCS11_MODULE = PKCS11_TOKEN_LABEL = PKCS11_PIN = PKCS11_PIN_FILE = ''
 AWS_KMS_REGION = AWS_KMS_ENDPOINT_URL = ''
 
+# A thread has its own database connection, which cannot see a test's uncommitted data
+ACME_VALIDATE_IN_BACKGROUND = False
+ACME_BLOCKED_NETWORKS = []
+
 # Disable browser reload middleware
 MIDDLEWARE = [m for m in MIDDLEWARE if 'BrowserReload' not in m]  # noqa: F405
 

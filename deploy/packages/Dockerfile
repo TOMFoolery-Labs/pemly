@@ -59,6 +59,7 @@ RUN mkdir -p /out/usr/lib/pemly/app /dist \
 
 COPY manage.py /out/usr/lib/pemly/app/
 COPY accounts/ /out/usr/lib/pemly/app/accounts/
+COPY acme/ /out/usr/lib/pemly/app/acme/
 COPY core/ /out/usr/lib/pemly/app/core/
 COPY pkife/ /out/usr/lib/pemly/app/pkife/
 COPY templates/ /out/usr/lib/pemly/app/templates/
