@@ -294,6 +294,8 @@ pemly issue-cert
 sleep 1
 pemly manage shell -c "from core.models import CertificateAuthority as C; print(C.objects.get().certificate_pem)" \
     | sed -n '/BEGIN/,/END/p' > /tmp/root.pem
+# Has come back empty once, for no reason the log showed. Say so plainly if it does again.
+[[ -s /tmp/root.pem ]] || { pemly manage shell -c "from core.models import CertificateAuthority as C; print(C.objects.count())" || true; fail "could not read the root certificate out of Pemly"; }
 curl -fsS --cacert /tmp/root.pem "https://${DOMAIN}/healthz"; echo
 
 step "The certificate says where its revocation list is, and the list is there"
