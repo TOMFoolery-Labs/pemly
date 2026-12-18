@@ -20,6 +20,9 @@ requests>=2.31.0
 # Certificate signing, and encryption of stored keys and credentials
 cryptography>=42.0.0
 
+# Looking up the TXT record that proves an ACME client controls a name
+dnspython>=2.6.0
+
 # CA keys in an HSM. AWS KMS uses boto3, below.
 python-pkcs11>=0.8.0
 

@@ -188,19 +188,20 @@ def sign_csr(
     validity: timedelta,
     hosts: list[str] | None = None,
     ocsp_url: str | None = None,
+    subject: x509.Name | None = None,
 ) -> str:
     """
     Issue an end-entity certificate.
 
-    Only the subject, public key and SANs are taken from the CSR, and SANs only when
-    `hosts` is not given. Everything else it asks for is ignored, so a requester
-    cannot ask for, say, a CA certificate.
+    Only the subject, public key and SANs are taken from the CSR: the subject only when
+    `subject` is not given, and SANs only when `hosts` is not. Everything else it asks
+    for is ignored, so a requester cannot ask for, say, a CA certificate.
     """
     settings = PROFILES.get(profile, PROFILES['default'])
     csr = load_csr(csr_pem)
 
     builder = (
-        _issued_by(ca, csr.subject, csr.public_key(), validity)
+        _issued_by(ca, subject or csr.subject, csr.public_key(), validity)
         .add_extension(
             _key_usage(digital_signature=True, key_encipherment=settings.key_encipherment),
             critical=True,

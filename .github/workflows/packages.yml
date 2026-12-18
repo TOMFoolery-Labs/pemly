@@ -21,7 +21,7 @@ jobs:
         run: |
           shellcheck -x -P SCRIPTDIR deploy/packages/build.sh deploy/packages/proxy/setup-*.sh \
             deploy/packages/scripts/*.sh deploy/packages/bin/* deploy/packages/test/*.sh \
-            deploy/proxmox/build.sh deploy/proxmox/test/run.sh
+            deploy/proxmox/build.sh deploy/proxmox/test/run.sh tests/acme/clients/run.sh
           shellcheck -s sh deploy/proxmox/files/pemly-hint.sh
 
       - name: Check that the tag matches the version

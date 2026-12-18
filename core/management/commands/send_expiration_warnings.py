@@ -59,6 +59,9 @@ class Command(BaseCommand):
         ).select_related('created_by', 'ca')
 
         for certificate in active_certs:
+            # Already replaced, as ACME clients do a month ahead: nothing needs doing about it.
+            if certificate.renewals.filter(status=CertificateStatus.ACTIVE, not_after__gt=now).exists():
+                continue
             days_until_expiry = (certificate.not_after - now).days
 
             # Check if certificate is within any warning threshold
