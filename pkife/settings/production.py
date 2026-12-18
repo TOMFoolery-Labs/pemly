@@ -72,9 +72,7 @@ SECURE_HSTS_PRELOAD = _env_bool('SECURE_HSTS_PRELOAD', True)
 if _env_bool('USE_X_FORWARDED_PROTO', True):
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
-# The health endpoint is polled by the container runtime over plain HTTP on the
-# internal network, so it must not be redirected to https.
-SECURE_REDIRECT_EXEMPT = [r'^healthz/?$']
+# SECURE_REDIRECT_EXEMPT, in base.py, lists the few paths that stay on plain HTTP.
 
 # CSRF trusted origins
 csrf_origins = os.environ.get('CSRF_TRUSTED_ORIGINS', '')

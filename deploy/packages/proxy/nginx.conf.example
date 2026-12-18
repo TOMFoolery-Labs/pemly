@@ -5,7 +5,19 @@ server {
     listen 80;
     listen [::]:80;
     server_name pki.example.com;
-    return 301 https://$host$request_uri;
+
+    # Certificates tell clients to fetch revocation data (the CRL and OCSP) over plain HTTP,
+    # which is the convention: it is signed, and a client cannot check a certificate over a
+    # connection that needs that certificate. Everything else goes to HTTPS.
+    location ~ ^/(ocsp/|crl/?$|ca/[^/]+/crl/?$) {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
 }
 
 server {

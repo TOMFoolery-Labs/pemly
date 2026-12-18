@@ -34,6 +34,16 @@ http:
       # the ACME certResolver, leaving Traefik serving its default certificate.
       # TLS for this router comes from --entrypoints.websecure.http.tls.
 
+    # Certificates tell clients to fetch revocation data (the CRL and OCSP) over plain
+    # HTTP, which is the convention: it is signed, and a client cannot check a certificate
+    # over a connection that needs that certificate. Everything else on port 80 is
+    # redirected to HTTPS by the entrypoint, at a lower priority than this.
+    pemly-revocation:
+      rule: "PathPrefix(`/ocsp/`) || Path(`/crl/`) || PathRegexp(`^/ca/[^/]+/crl/?$`)"
+      entryPoints:
+        - web
+      service: pemly
+
   services:
     pemly:
       loadBalancer:

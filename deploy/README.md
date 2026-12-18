@@ -379,6 +379,35 @@ key. `PEMLY_ACME_SERVER_ORDERS_PER_HOUR` and `PEMLY_ACME_SERVER_REGISTRATIONS_PE
 The `tls-alpn-01` check, certificates for IP addresses, and renewal hints (ARI). Clients that
 only offer `tls-alpn-01` need to be told to use HTTP or DNS.
 
+## Revocation
+
+Revoking a certificate in Pemly only has an effect on clients that check. Pemly gives them two
+ways to:
+
+- **A revocation list (CRL)** for each CA, signed by it and reissued at least daily. Every
+  certificate says where its issuer's list is, with no setup:
+  `http://<your domain>/ca/<CA id>/crl/`.
+- **OCSP**, which answers for one certificate at a time. Turn it on per CA, on the CA's OCSP
+  page: generate the signing certificate, then save the built-in responder URL. Certificates
+  issued after that carry it.
+
+Both are served over **plain HTTP** on purpose. They are signed, so nothing is lost, and a
+client cannot check a certificate over a connection that needs that certificate. Strict
+clients, Windows among them, do not fetch a CRL over HTTPS at all. Everything else on port 80
+is still redirected to HTTPS.
+
+Worth knowing:
+
+- **Only new certificates get the address.** Ones issued before version 0.14 have none, and need
+  reissuing to get it. ACME clients pick it up at their next renewal.
+- **Your proxy has to let those paths through on port 80.** The Docker setup and the examples
+  in `/usr/share/pemly/proxy` do. After upgrading an install that used a setup script, run the
+  script again with the same options. `pemly check` tells you whether it works.
+- **Many browsers do not check private CAs at all.** Revocation matters most for servers, VPNs,
+  Windows, and anything told to check strictly.
+- **To publish the list somewhere else**, set `PEMLY_CRL_BASE_URL`, for example to a web server
+  that mirrors it. `PEMLY_CRL_BASE_URL=none` leaves the address out of certificates.
+
 ## External database
 
 ```bash
@@ -518,6 +547,7 @@ Any other proxy has to:
 | Set `X-Forwarded-Proto` to `https` | The login page redirects forever |
 | Set `X-Forwarded-For` to the visitor's address, or append it | The audit log records the wrong address, or one the visitor made up |
 | Leave encoded slashes (`%2F`) in URLs alone | Some OCSP requests fail |
+| Serve `/crl/`, `/ca/<id>/crl/` and `/ocsp/` over plain HTTP on port 80, without redirecting them to HTTPS | Clients that check [revocation](#revocation) cannot, and may refuse your certificates |
 
 **A proxy on another machine:** use `pemly setup --listen 10.0.0.5:8000`, or change
 `PEMLY_LISTEN` later. The connection is not encrypted and Pemly trusts whatever connects, so

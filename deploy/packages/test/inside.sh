@@ -40,7 +40,7 @@ install() {
 
 echo "127.0.0.1 ${DOMAIN}" >> /etc/hosts
 [[ "${FAMILY}" != arch ]] || pacman -Syu --noconfirm --needed diffutils >/dev/null
-[[ "${FAMILY}" != rhel ]] || dnf install -y -q epel-release diffutils iproute >/dev/null
+[[ "${FAMILY}" != rhel ]] || dnf install -y -q epel-release diffutils iproute openssl >/dev/null
 
 # -----------------------------------------------------------------------------
 step "Install"
@@ -112,6 +112,23 @@ encoded_slash() {
     grep -qi '^x-frame-options: DENY' /tmp/headers || fail "an encoded slash did not reach Pemly"
 }
 
+# Revocation data stays on plain HTTP, where certificates say it is. Everything else is sent
+# to HTTPS. There is no CA yet, so Pemly answers 404 for the list: what matters is that it
+# is Pemly answering, not the proxy redirecting.
+plain_http() {
+    local path status
+    for path in /crl/ /ca/00000000-0000-0000-0000-000000000000/crl/ "/ocsp/00000000-0000-0000-0000-000000000000/MEIw%2FQDA%2B"; do
+        status="$(curl -s -o /dev/null -w '%{http_code}' "http://${DOMAIN}${path}")"
+        [[ "${status}" == 404 || "${status}" == 200 ]] || fail "http://${DOMAIN}${path} returned ${status}, not Pemly's answer"
+    done
+    [[ "$(curl -s "http://${DOMAIN}/crl/")" == "No CA configured" ]] || fail "the CRL address is not answered by Pemly over plain HTTP"
+    for path in / /accounts/login/ /ca/ /crl/x /acme/; do
+        status="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://${DOMAIN}${path}")"
+        [[ "${status}" == 30?" https://${DOMAIN}"* ]] || fail "http://${DOMAIN}${path} was not sent to HTTPS: ${status}"
+    done
+    grep -q "served over plain http://" <<<"$(pemly check)" || fail "pemly check does not see the CRL over plain HTTP"
+}
+
 test_proxy() {
     local name="$1" service="$2" site="$3" script="${PROXY}/setup-$1.sh"; shift 3
     step "Proxy: ${name}"
@@ -123,6 +140,7 @@ test_proxy() {
     pemly check
     log_in
     encoded_slash
+    plain_http
 
     # Again, when it is already set up
     "${script}" "$@"
@@ -218,7 +236,7 @@ if [[ "${FAMILY}" == debian ]]; then
     haproxy -c -f /etc/haproxy/haproxy.cfg
     systemctl restart haproxy
     sleep 1
-    pemly check && log_in && encoded_slash
+    pemly check && log_in && encoded_slash && plain_http
     systemctl disable --now --quiet haproxy
 
     step "Proxy: Traefik example"
@@ -232,9 +250,10 @@ if [[ "${FAMILY}" == debian ]]; then
     sed "s/pki.example.com/${DOMAIN}/" "${PROXY}/traefik.yml.example" > /etc/traefik/dynamic/pemly.yml
     systemd-run --quiet --unit traefik /tmp/traefik --providers.file.directory=/etc/traefik/dynamic \
         --entrypoints.web.address=:80 --entrypoints.websecure.address=:443 \
-        --entrypoints.web.http.redirections.entrypoint.to=websecure
+        --entrypoints.web.http.redirections.entrypoint.to=websecure \
+        --entrypoints.web.http.redirections.entrypoint.priority=1
     sleep 3
-    pemly check && log_in && encoded_slash
+    pemly check && log_in && encoded_slash && plain_http
     systemctl stop traefik
 fi
 
@@ -276,6 +295,14 @@ sleep 1
 pemly manage shell -c "from core.models import CertificateAuthority as C; print(C.objects.get().certificate_pem)" \
     | sed -n '/BEGIN/,/END/p' > /tmp/root.pem
 curl -fsS --cacert /tmp/root.pem "https://${DOMAIN}/healthz"; echo
+
+step "The certificate says where its revocation list is, and the list is there"
+CRL_URL="$(openssl x509 -in /etc/pemly/tls/tls.crt -noout -text | sed -n 's/^ *URI:\(http:.*\/crl\/\)$/\1/p' | head -n 1)"
+[[ "${CRL_URL}" == "http://${DOMAIN}/ca/"*"/crl/" ]] || fail "the certificate has no CRL address: ${CRL_URL}"
+curl -fsS -o /tmp/ca.crl "${CRL_URL}"
+openssl crl -inform DER -in /tmp/ca.crl -CAfile /tmp/root.pem -noout
+grep -q "X509v3 CRL Number" <<<"$(openssl crl -inform DER -in /tmp/ca.crl -noout -text)" || fail "the CRL has no number"
+grep -q "served over plain http://" <<<"$(pemly check)" || fail "pemly check does not see the CRL over plain HTTP"
 
 step "Upgrade keeps it running"
 OLD_PID="$(systemctl show -P MainPID pemly)"

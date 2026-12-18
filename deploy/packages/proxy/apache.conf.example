@@ -4,7 +4,17 @@
 
 <VirtualHost *:80>
     ServerName pki.example.com
-    Redirect permanent / https://pki.example.com/
+
+    # Certificates tell clients to fetch revocation data (the CRL and OCSP) over plain HTTP,
+    # which is the convention: it is signed, and a client cannot check a certificate over a
+    # connection that needs that certificate. Everything else goes to HTTPS.
+    AllowEncodedSlashes NoDecode
+    ProxyPreserveHost On
+    ProxyPass        /ocsp/ http://127.0.0.1:8000/ocsp/ nocanon
+    ProxyPass        /crl/  http://127.0.0.1:8000/crl/
+    ProxyPassMatch   "^/(ca/[^/]+/crl/?)$" "http://127.0.0.1:8000/$1"
+    RequestHeader set X-Forwarded-Proto "http"
+    RedirectMatch permanent "^/(?!ocsp/|crl/?$|ca/[^/]+/crl/?$)(.*)$" "https://pki.example.com/$1"
 </VirtualHost>
 
 <VirtualHost *:443>

@@ -6,10 +6,14 @@ frontend pemly
     bind :80
     # One file holding the certificate, any intermediates, and the private key.
     bind :443 ssl crt /etc/haproxy/pemly.pem ssl-min-ver TLSv1.2
-    http-request redirect scheme https code 301 unless { ssl_fc }
+    # Certificates tell clients to fetch revocation data (the CRL and OCSP) over plain HTTP,
+    # which is the convention. Everything else goes to HTTPS.
+    acl revocation path_reg ^/(ocsp/|crl/?$|ca/[^/]+/crl/?$)
+    http-request redirect scheme https code 301 unless { ssl_fc } || revocation
 
     # Replace whatever the visitor sent, so the audit log cannot be fooled.
-    http-request set-header X-Forwarded-Proto https
+    http-request set-header X-Forwarded-Proto https if { ssl_fc }
+    http-request set-header X-Forwarded-Proto http unless { ssl_fc }
     http-request set-header X-Forwarded-For %[src]
 
     use_backend pemly if { hdr(host),field(1,:) -i pki.example.com }
