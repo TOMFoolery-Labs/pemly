@@ -18,7 +18,7 @@ load_dotenv(os.environ.get('PEMLY_ENV_FILE') or None)
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 # Application version
-VERSION = '0.12.0'
+VERSION = '0.13.0'
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-change-me-in-production')
