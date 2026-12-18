@@ -6,6 +6,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 from django.views.generic import DetailView, ListView
@@ -846,12 +847,18 @@ class IntermediateCAImportView(AdminOrSuperAdminRequiredMixin, View):
         return render(request, self.template_name, {'ca': pending_ca})
 
 
+def builtin_ocsp_url(request, ca) -> str:
+    """This server's own responder. Plain HTTP: responses are signed, and clients expect it."""
+    return f"http://{request.get_host()}{reverse('core:ocsp_responder', args=[ca.pk])}"
+
+
 class OCSPConfigForm(forms.Form):
     """Form for configuring OCSP responder settings."""
 
     ocsp_responder_url = forms.URLField(
         required=False,
-        help_text="URL of the OCSP responder (e.g., https://ocsp.example.com/ocsp/<ca-id>/)"
+        help_text="Leave empty to keep OCSP out of certificates. Use another address only if "
+                  "something else answers for this CA, such as a proxy in front of Pemly."
     )
 
 
@@ -865,7 +872,10 @@ class OCSPConfigView(AdminOrSuperAdminRequiredMixin, View):
         form = OCSPConfigForm(initial={
             'ocsp_responder_url': ca.ocsp_responder_url,
         })
-        return render(request, self.template_name, {'ca': ca, 'form': form})
+        return render(request, self.template_name, self.context(request, ca, form))
+
+    def context(self, request, ca, form):
+        return {'ca': ca, 'form': form, 'builtin_url': builtin_ocsp_url(request, ca)}
 
     def post(self, request, pk):
         ca = get_object_or_404(CertificateAuthority, pk=pk)
@@ -875,10 +885,18 @@ class OCSPConfigView(AdminOrSuperAdminRequiredMixin, View):
             ca.ocsp_responder_url = form.cleaned_data['ocsp_responder_url']
             ca.save(update_fields=['ocsp_responder_url'])
 
-            messages.success(request, "OCSP configuration updated successfully.")
-            return redirect('core:ca_detail', pk=pk)
+            if not ca.ocsp_responder_url:
+                messages.warning(request, "Saved with no address, so certificates from this CA carry no OCSP address.")
+            elif not ca.has_ocsp_responder:
+                messages.warning(
+                    request, "Saved, but certificates will not carry the address until you generate "
+                             "the OCSP signing certificate."
+                )
+            else:
+                messages.success(request, "Certificates issued by this CA from now on carry that OCSP address.")
+            return redirect('core:ca_ocsp_config', pk=pk)
 
-        return render(request, self.template_name, {'ca': ca, 'form': form})
+        return render(request, self.template_name, self.context(request, ca, form))
 
 
 class OCSPGenerateCertView(AdminOrSuperAdminRequiredMixin, View):
@@ -920,6 +938,12 @@ class OCSPGenerateCertView(AdminOrSuperAdminRequiredMixin, View):
                 ca.ocsp_not_before = timezone.now()
                 ca.ocsp_not_after = timezone.now() + timedelta(days=365)
 
+            # Without an address nothing is added to certificates, so the signing certificate
+            # alone would do nothing. Use this server's own responder unless one was chosen.
+            address_added = not ca.ocsp_responder_url
+            if address_added:
+                ca.ocsp_responder_url = builtin_ocsp_url(request, ca)
+
             ca.save()
 
             # Log the action
@@ -929,12 +953,19 @@ class OCSPGenerateCertView(AdminOrSuperAdminRequiredMixin, View):
                 resource_id=ca.id,
                 resource_name=ca.name,
                 user=request.user,
-                details={'action': 'ocsp_certificate_generated'},
+                details={'action': 'ocsp_certificate_generated', 'ocsp_responder_url': ca.ocsp_responder_url},
                 ip_address=get_client_ip(request),
                 user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
             )
 
-            messages.success(request, "OCSP signing certificate generated successfully.")
+            if address_added:
+                messages.success(
+                    request,
+                    "OCSP is on. Certificates issued by this CA from now on carry the address "
+                    f"{ca.ocsp_responder_url}"
+                )
+            else:
+                messages.success(request, "OCSP signing certificate generated successfully.")
 
         except Exception as e:
             messages.error(request, f"Failed to generate OCSP certificate: {e}")
