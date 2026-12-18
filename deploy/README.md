@@ -294,6 +294,91 @@ Settings > CA Key Storage.
 you enter the key ID of an existing one. Deleting the CA leaves the key in the HSM; remove
 it with the vendor's tools.
 
+## ACME server
+
+Pemly can act as an ACME server, the protocol Let's Encrypt uses, so that servers get and renew
+their own certificates with certbot, Caddy, acme.sh, cert-manager and similar clients. (This is
+separate from [ACME DNS-01](#acme-dns-01) above, where Pemly's own website gets a certificate
+*from* Let's Encrypt.)
+
+A client is issued a certificate only if it has both:
+
+- **An enrollment key** that you created, which limits it to certain names.
+- **Proof that it controls each name**, which Pemly checks itself.
+
+### Set it up
+
+Everything is on the **ACME** page, for Administrators and Super Admins.
+
+1. **Turn it on for a CA**, and choose how long its certificates are valid (90 days by default).
+   Use an intermediate CA if you can: if something goes wrong you can revoke it without replacing
+   the root on every device.
+2. **Create an enrollment key.** List the names it may get certificates for, one per line:
+   `www.example.com` for that name only, or `*.corp.example.com` for every name under
+   `corp.example.com`, wildcard certificates included.
+3. **Copy what it shows**: the directory URL, the key ID and the secret, with ready-made commands
+   for certbot, Caddy and acme.sh. The secret is shown once.
+
+Each machine then needs to:
+
+- **Trust your root CA**, or its client refuses to talk to Pemly. Install it from the CA's trust
+  page.
+- **Be reachable from the Pemly server on port 80**, where Pemly checks the name. For a wildcard,
+  or a machine Pemly cannot reach, use the client's DNS method: Pemly then looks up a TXT record,
+  using the DNS servers that the Pemly server itself uses.
+
+For example, with certbot:
+
+```bash
+sudo certbot certonly --standalone \
+  --server https://pki.example.com/acme/<CA id>/directory \
+  --eab-kid <key ID> --eab-hmac-key <secret> \
+  -d web1.corp.example.com
+```
+
+Other clients need the same three values. They call the key ID and secret an "external account
+binding", or EAB.
+
+### What to expect
+
+- **Certificates appear with all the others**, under Certificates, owned by whoever created the
+  enrollment key. That person gets their expiry warnings. A certificate that has been renewed
+  no longer triggers a warning, so a warning means a client has stopped renewing.
+- **Everything is in the audit log**: settings, keys, each client that registers, and each
+  certificate, with the client's address.
+- **To cut a client off**, revoke it or its enrollment key on the ACME page. It can then no
+  longer get or renew certificates. The certificates it already has stay valid until you revoke
+  them under Certificates.
+- **Only the public key comes from the client.** The names are the ones Pemly checked, and Pemly
+  sets everything else in the certificate. They are for web servers (server authentication).
+- **Every request proves control again.** Nothing is remembered from an earlier certificate.
+
+### Security
+
+Checking a name makes Pemly connect to a machine that the client names. To keep that from being
+used to reach anything else, Pemly:
+
+- connects only on ports 80 and 443, and only for names the enrollment key allows
+- never connects to an address on its own machine, or to link-local addresses, where cloud
+  platforms serve credentials
+- follows a redirect only to the same name, such as the usual one from HTTP to HTTPS
+- never passes on what the machine answered
+
+To keep it away from further networks, such as a management network, set this in the
+environment (`.env` with Docker, `/etc/pemly/pemly.env` with the Linux packages) and restart:
+
+```bash
+PEMLY_ACME_SERVER_BLOCKED_NETWORKS=10.0.9.0/24,192.168.50.0/24
+```
+
+A client may make 60 orders an hour, and 30 clients an hour may register with one enrollment
+key. `PEMLY_ACME_SERVER_ORDERS_PER_HOUR` and `PEMLY_ACME_SERVER_REGISTRATIONS_PER_HOUR` change that.
+
+### Not supported
+
+The `tls-alpn-01` check, certificates for IP addresses, and renewal hints (ARI). Clients that
+only offer `tls-alpn-01` need to be told to use HTTP or DNS.
+
 ## External database
 
 ```bash

@@ -1,10 +1,18 @@
 from django.urls import path
 
-from . import views
+from . import console, views
 
 app_name = 'acme'
 
 urlpatterns = [
+    # For administrators
+    path('', console.ManageView.as_view(), name='manage'),
+    path('authorities/<uuid:ca_id>/', console.IssuerUpdateView.as_view(), name='issuer-update'),
+    path('keys/create/', console.KeyCreateView.as_view(), name='key-create'),
+    path('keys/<uuid:pk>/revoke/', console.KeyRevokeView.as_view(), name='key-revoke'),
+    path('clients/<uuid:pk>/revoke/', console.ClientRevokeView.as_view(), name='client-revoke'),
+
+    # For ACME clients
     path('<uuid:ca_id>/directory', views.directory, name='directory'),
     path('<uuid:ca_id>/new-nonce', views.nonce, name='new-nonce'),
     path('<uuid:ca_id>/new-account', views.new_account, name='new-account'),
