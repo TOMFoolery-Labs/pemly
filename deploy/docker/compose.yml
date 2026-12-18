@@ -30,6 +30,9 @@ services:
       - --entrypoints.web.address=:80
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      # Low, so that the router for revocation data in traefik/dynamic/pemly.yml wins:
+      # the CRL and OCSP are served over plain HTTP.
+      - --entrypoints.web.http.redirections.entrypoint.priority=1
       - --entrypoints.websecure.address=:443
       # TLS is configured on the entrypoint, not per-router: a router that declares
       # its own tls block overrides the entrypoint defaults, which silently

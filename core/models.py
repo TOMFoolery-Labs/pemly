@@ -42,6 +42,23 @@ class RevocationReason(models.TextChoices):
     PRIVILEGE_WITHDRAWN = 'privilege_withdrawn', 'Privilege Withdrawn'
 
 
+def _revocation_reason_flags() -> dict:
+    from cryptography import x509
+    return {
+        RevocationReason.KEY_COMPROMISE: x509.ReasonFlags.key_compromise,
+        RevocationReason.CA_COMPROMISE: x509.ReasonFlags.ca_compromise,
+        RevocationReason.AFFILIATION_CHANGED: x509.ReasonFlags.affiliation_changed,
+        RevocationReason.SUPERSEDED: x509.ReasonFlags.superseded,
+        RevocationReason.CESSATION_OF_OPERATION: x509.ReasonFlags.cessation_of_operation,
+        RevocationReason.CERTIFICATE_HOLD: x509.ReasonFlags.certificate_hold,
+        RevocationReason.PRIVILEGE_WITHDRAWN: x509.ReasonFlags.privilege_withdrawn,
+    }
+
+
+# How each reason is written in a CRL. "Unspecified" has no entry: it is written by omission.
+REVOCATION_REASON_FLAGS = _revocation_reason_flags()
+
+
 class CAType(models.TextChoices):
     """Types of Certificate Authorities."""
     ROOT = 'root', 'Root CA'
@@ -176,6 +193,9 @@ class CertificateAuthority(models.Model):
     crl_der = models.BinaryField(blank=True, null=True, help_text="Cached CRL in DER format")
     crl_generated_at = models.DateTimeField(null=True, blank=True)
     crl_next_update = models.DateTimeField(null=True, blank=True)
+    crl_number = models.PositiveBigIntegerField(
+        default=0, help_text="Number of the latest CRL; each one issued is numbered one higher"
+    )
 
     # OCSP Responder configuration
     ocsp_responder_url = models.URLField(
@@ -453,6 +473,13 @@ class CertificateAuthority(models.Model):
         self.save()
 
     @property
+    def crl_url(self) -> str:
+        """Where clients can fetch this CA's CRL, as written into the certificates it issues."""
+        if not settings.CRL_BASE_URL:
+            return ''
+        return f'{settings.CRL_BASE_URL}/ca/{self.id}/crl/'
+
+    @property
     def crl_cache_valid(self) -> bool:
         """Check if the cached CRL is still valid."""
         if not self.crl_pem or not self.crl_generated_at:
@@ -473,11 +500,15 @@ class CertificateAuthority(models.Model):
 
         from cryptography import x509
         from core.signing.base import signing_hash
+        from core.signing.issuer import authority_key_identifier
         from datetime import datetime, timedelta
         import datetime as dt
 
         ca_cert = x509.load_pem_x509_certificate(self.certificate_pem.encode())
         ca_key = self.signing_key()
+        # Read again: this object may have been loaded before another request issued a CRL.
+        self.refresh_from_db(fields=['crl_number'])
+        number = self.crl_number + 1
 
         # Build CRL
         now = datetime.now(dt.timezone.utc)
@@ -487,6 +518,11 @@ class CertificateAuthority(models.Model):
         builder = builder.issuer_name(ca_cert.subject)
         builder = builder.last_update(now)
         builder = builder.next_update(next_update)
+        # Both are required of a CA by RFC 5280, and Windows will not use a CRL without them:
+        # the number tells a client which of two lists is newer, and the identifier says
+        # which key signed it.
+        builder = builder.add_extension(x509.CRLNumber(number), critical=False)
+        builder = builder.add_extension(authority_key_identifier(ca_cert), critical=False)
 
         # Add all revoked certificates
         from core.models import Certificate, CertificateStatus
@@ -498,13 +534,16 @@ class CertificateAuthority(models.Model):
         for cert in revoked_certs:
             try:
                 serial = int(cert.serial_number, 16)
-                revoked_cert = (
+                revoked = (
                     x509.RevokedCertificateBuilder()
                     .serial_number(serial)
                     .revocation_date(cert.revoked_at)
-                    .build()
                 )
-                builder = builder.add_revoked_certificate(revoked_cert)
+                # "Unspecified" is written by leaving the reason out.
+                reason = REVOCATION_REASON_FLAGS.get(cert.revocation_reason)
+                if reason is not None:
+                    revoked = revoked.add_extension(x509.CRLReason(reason), critical=False)
+                builder = builder.add_revoked_certificate(revoked.build())
             except (ValueError, TypeError):
                 # Skip certificates with invalid serial numbers
                 continue
@@ -517,7 +556,8 @@ class CertificateAuthority(models.Model):
         self.crl_der = crl.public_bytes(serialization.Encoding.DER)
         self.crl_generated_at = timezone.now()
         self.crl_next_update = next_update
-        self.save(update_fields=['crl_pem', 'crl_der', 'crl_generated_at', 'crl_next_update'])
+        self.crl_number = number
+        self.save(update_fields=['crl_pem', 'crl_der', 'crl_generated_at', 'crl_next_update', 'crl_number'])
 
 
 class Certificate(models.Model):

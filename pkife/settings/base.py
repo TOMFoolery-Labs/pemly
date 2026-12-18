@@ -45,6 +45,28 @@ PKCS11_PIN_FILE = os.environ.get('PEMLY_PKCS11_PIN_FILE', '')
 AWS_KMS_REGION = os.environ.get('PEMLY_AWS_KMS_REGION', '')
 AWS_KMS_ENDPOINT_URL = os.environ.get('PEMLY_AWS_KMS_ENDPOINT_URL', '')
 
+# Where certificates say their revocation list (CRL) can be fetched. Plain HTTP on purpose:
+# a client cannot check a certificate over a connection that needs that certificate, and
+# strict clients do not fetch CRLs over HTTPS at all. The list is signed, so nothing is lost.
+# Defaults to this server; set PEMLY_CRL_BASE_URL to publish it elsewhere, or to "none" to
+# leave the address out of certificates.
+PEMLY_DOMAIN = os.environ.get('PEMLY_DOMAIN', '')
+CRL_BASE_URL = os.environ.get('PEMLY_CRL_BASE_URL', '').strip().rstrip('/') or (
+    f'http://{PEMLY_DOMAIN}' if PEMLY_DOMAIN else ''
+)
+if CRL_BASE_URL.lower() == 'none':
+    CRL_BASE_URL = ''
+
+# Paths served over plain HTTP even when everything else is redirected to HTTPS: the health
+# check, which the container runtime polls internally, and revocation data, which clients
+# fetch over HTTP (see above).
+SECURE_REDIRECT_EXEMPT = [
+    r'^healthz/?$',
+    r'^crl/?$',
+    r'^ca/[0-9a-f-]{36}/crl/?$',
+    r'^ocsp/',
+]
+
 # ACME server (acme/). Proving control of a name makes Pemly connect to the machine with that
 # name. It never connects to loopback or link-local addresses; list further networks it must
 # stay away from here, such as a management network: PEMLY_ACME_SERVER_BLOCKED_NETWORKS=10.0.9.0/24,...

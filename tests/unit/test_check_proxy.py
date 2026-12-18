@@ -19,14 +19,13 @@ PRODUCTION = override_settings(
     ALLOWED_HOSTS=['pki.example.com', '127.0.0.1'],
     SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO', 'https'),
     SECURE_SSL_REDIRECT=True,
-    SECURE_REDIRECT_EXEMPT=[r'^healthz/?$'],
     TRUST_X_FORWARDED_FOR=True,
 )
 
 GOOD_PROXY = {'Host': 'pki.example.com', 'X-Forwarded-Proto': 'https', 'X-Forwarded-For': '203.0.113.7'}
 
 
-def check(proxy_headers, trusted=True):
+def check(proxy_headers, trusted=True, plain_http_passes_revocation=True):
     """Run the command against a pretend proxy that sends these headers to the real app."""
 
     def get(self, path, headers=None, secure=True, context=None):
@@ -34,8 +33,12 @@ def check(proxy_headers, trusted=True):
             error = ssl.SSLCertVerificationError('self-signed')
             error.verify_message = 'self-signed certificate'
             raise error
-        if not secure:
+        if not secure and not (plain_http_passes_revocation and path == '/crl/'):
             return 301, 'https://pki.example.com/', b''
+        if not secure:
+            proxy = {**proxy_headers, 'X-Forwarded-Proto': 'http'}
+            response = Client(headers=proxy).get(path)
+            return response.status_code, response.headers.get('Location', ''), response.content
         sent = {**(headers or {}), **proxy_headers}
         sent = {name: value for name, value in sent.items() if value is not None}
         response = Client(headers=sent).get(path)
@@ -57,6 +60,21 @@ def test_a_correct_proxy_passes():
     assert error is None, output
     assert '203.0.113.7' in output
     assert 'FAIL' not in output and 'WARN' not in output
+
+
+def test_a_proxy_that_redirects_the_crl_is_warned_about():
+    output, error = check(GOOD_PROXY, plain_http_passes_revocation=False)
+
+    assert error is None, output
+    assert 'Let /crl/, /ca/.../crl/ and /ocsp/ through on port 80' in output
+
+
+def test_the_crl_check_passes_before_and_after_there_is_a_ca():
+    from tests.acme.conftest import make_ca
+
+    assert 'served over plain http://' in check(GOOD_PROXY)[0]
+    make_ca('Root')
+    assert 'served over plain http://' in check(GOOD_PROXY)[0]
 
 
 def test_an_untrusted_certificate_is_only_a_warning():

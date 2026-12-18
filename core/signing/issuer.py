@@ -144,7 +144,7 @@ def _builder(subject, issuer, public_key, validity: timedelta) -> x509.Certifica
     )
 
 
-def _authority_key_identifier(ca_cert: x509.Certificate) -> x509.AuthorityKeyIdentifier:
+def authority_key_identifier(ca_cert: x509.Certificate) -> x509.AuthorityKeyIdentifier:
     # Copied from the CA certificate where possible: validators match on these bytes,
     # and a CA made elsewhere may not have derived them the way we would.
     try:
@@ -177,8 +177,33 @@ def _issued_by(ca, subject, public_key, validity):
     ca_cert = x509.load_pem_x509_certificate(ca.certificate_pem.encode())
     return (
         _builder(subject, ca_cert.subject, public_key, validity)
-        .add_extension(_authority_key_identifier(ca_cert), critical=False)
+        .add_extension(authority_key_identifier(ca_cert), critical=False)
     )
+
+
+def _revocation_pointers(builder, ca, ocsp_url: str | None = None):
+    """Say where to find out whether the certificate has been revoked."""
+    crl_url = getattr(ca, 'crl_url', '')
+    if crl_url:
+        builder = builder.add_extension(
+            x509.CRLDistributionPoints([
+                x509.DistributionPoint(
+                    full_name=[x509.UniformResourceIdentifier(crl_url)],
+                    relative_name=None, reasons=None, crl_issuer=None,
+                ),
+            ]),
+            critical=False,
+        )
+    if ocsp_url:
+        builder = builder.add_extension(
+            x509.AuthorityInformationAccess([
+                x509.AccessDescription(
+                    AuthorityInformationAccessOID.OCSP, x509.UniformResourceIdentifier(ocsp_url)
+                ),
+            ]),
+            critical=False,
+        )
+    return builder
 
 
 def sign_csr(
@@ -218,15 +243,7 @@ def sign_csr(
         san = _san_from_csr(csr)
     if san:
         builder = builder.add_extension(san, critical=False)
-    if ocsp_url:
-        builder = builder.add_extension(
-            x509.AuthorityInformationAccess([
-                x509.AccessDescription(
-                    AuthorityInformationAccessOID.OCSP, x509.UniformResourceIdentifier(ocsp_url)
-                ),
-            ]),
-            critical=False,
-        )
+    builder = _revocation_pointers(builder, ca, ocsp_url)
     return _sign(builder, ca.signing_key())
 
 
@@ -257,6 +274,9 @@ def sign_intermediate(ca, csr_pem: str, path_length: int, validity: timedelta) -
         )
         .add_extension(x509.BasicConstraints(ca=True, path_length=path_length), critical=True)
     )
+    # Its own status is the parent's to vouch for.
+    ocsp_url = ca.ocsp_responder_url if getattr(ca, 'has_ocsp_responder', False) else None
+    builder = _revocation_pointers(builder, ca, ocsp_url or None)
     return _sign(builder, ca.signing_key())
 
 

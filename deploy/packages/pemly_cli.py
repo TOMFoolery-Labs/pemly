@@ -161,6 +161,10 @@ PEMLY_CERT_DIR={CERT_DIR}
 
 #DJANGO_LOG_LEVEL=INFO
 
+# Certificates say their revocation list is at http://{domain}/ca/.../crl/. To publish it
+# somewhere else, or to leave the address out with "none":
+#PEMLY_CRL_BASE_URL=http://crl.example.com
+
 # CA keys in an HSM or AWS KMS (optional):
 #PEMLY_PKCS11_MODULE=/opt/hsm/libpkcs11.so
 #PEMLY_PKCS11_TOKEN_LABEL=pemly

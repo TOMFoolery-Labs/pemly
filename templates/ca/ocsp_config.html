@@ -109,7 +109,8 @@
 
         <div class="mb-4 p-3 bg-slate-50 rounded-lg">
           <label class="block text-xs font-medium text-slate-500 mb-1">Built-in Responder URL</label>
-          <code class="text-sm text-slate-700">{{ request.scheme }}://{{ request.get_host }}/ocsp/{{ ca.pk }}/</code>
+          <code class="text-sm text-slate-700">http://{{ request.get_host }}/ocsp/{{ ca.pk }}/</code>
+          <p class="mt-1 text-xs text-slate-500">Plain http:// on purpose. Responses are signed, and many clients will not ask over HTTPS.</p>
         </div>
 
         <div class="mb-4">

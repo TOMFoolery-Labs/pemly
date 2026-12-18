@@ -9,3 +9,15 @@ pki.example.com {
 	tls internal
 	reverse_proxy 127.0.0.1:8000
 }
+
+# Certificates tell clients to fetch revocation data (the CRL and OCSP) over plain HTTP,
+# which is the convention. Everything else goes to HTTPS.
+http://pki.example.com {
+	@revocation path_regexp ^/(ocsp/.*|crl/?|ca/[^/]+/crl/?)$
+	handle @revocation {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
+}

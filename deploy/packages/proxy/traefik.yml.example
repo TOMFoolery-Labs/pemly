@@ -1,6 +1,11 @@
 # Pemly behind Traefik, for the file provider (--providers.file.directory).
 # Change the host name, the certificate paths, and the address if PEMLY_LISTEN differs.
-# Expects an entry point named "websecure" on port 443.
+# Expects an entry point named "websecure" on port 443, and one named "web" on port 80.
+#
+# If "web" redirects everything to HTTPS, give that redirection a low priority so that the
+# revocation router below wins over it:
+#     --entrypoints.web.http.redirections.entrypoint.to=websecure
+#     --entrypoints.web.http.redirections.entrypoint.priority=1
 #
 # If Traefik runs in a container, 127.0.0.1 is the container itself. Set PEMLY_LISTEN to an
 # address the container can reach, use it here, and firewall it from everything else.
@@ -12,6 +17,12 @@ http:
       entryPoints: [websecure]
       service: pemly
       tls: {}
+    # Certificates tell clients to fetch revocation data (the CRL and OCSP) over plain HTTP,
+    # which is the convention. Everything else goes to HTTPS.
+    pemly-revocation:
+      rule: Host(`pki.example.com`) && (PathPrefix(`/ocsp/`) || Path(`/crl/`) || PathRegexp(`^/ca/[^/]+/crl/?$`))
+      entryPoints: [web]
+      service: pemly
   services:
     pemly:
       loadBalancer:

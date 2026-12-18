@@ -83,6 +83,7 @@ class Command(BaseCommand):
         if self.check_headers(context):
             self.check_login(context)
         self.check_redirect()
+        self.check_revocation()
 
     def check_tls(self):
         """Return a context that can connect, or None if nothing serves HTTPS."""
@@ -166,6 +167,29 @@ class Command(BaseCommand):
             self.fail(f'The login page redirects to {location}, which usually means a redirect loop.')
         else:
             self.fail(f'The login page returned HTTP {status}.')
+
+    def check_revocation(self):
+        """Certificates point at the CRL over plain HTTP, so it has to be served there."""
+        if self.port != 443:
+            return
+        try:
+            status, location, body = self.get('/crl/', secure=False)
+        except (OSError, http.client.HTTPException):
+            self.warn(
+                'Nothing answers on port 80. Certificates tell clients to fetch the revocation list '
+                'from http://, so clients that check revocation will not be able to.'
+            )
+            return
+        # Pemly answers with the list itself, or with this when there is no CA yet.
+        if (status == 200 and body[:1] == b'0') or (status == 404 and b'No CA configured' in body):
+            self.ok('The revocation list and OCSP are served over plain http://')
+        else:
+            self.warn(
+                f'http://{self.host}/crl/ returned HTTP {status}, not the revocation list. Certificates '
+                'tell clients to fetch it over plain http://, and clients that check revocation do not '
+                'follow a redirect to HTTPS. Let /crl/, /ca/.../crl/ and /ocsp/ through on port 80: see '
+                'the examples in /usr/share/pemly/proxy, or run the setup script again.'
+            )
 
     def check_redirect(self):
         if self.port != 443:
