@@ -17,6 +17,7 @@ Run a private certificate authority without a PKI specialist. Pemly is a Django 
 - **Certificate Archive** - Archive revoked certificates to keep certificate lists clean
 - **CRL Distribution** - Automatic Certificate Revocation List generation and distribution
 - **OCSP Responder** - Built-in OCSP responder for real-time certificate status checking
+- **ACME Server** - Servers get and renew their own certificates with certbot, Caddy, acme.sh or cert-manager, limited by enrollment keys you control
 - **Trust Portal** - Public mobile-friendly page for distributing CA certificates to devices
 - **Certificate Profiles** - Reusable templates for certificate issuance
 - **HSM and AWS KMS Support** - Keep CA private keys in an HSM or AWS KMS, where they cannot be copied

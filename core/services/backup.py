@@ -70,6 +70,8 @@ class BackupService:
             'app_settings': json.loads(
                 serializers.serialize('json', AppSettings.objects.all())
             ),
+            # ACME: what clients need in order to carry on renewing after a restore.
+            'acme': json.loads(serializers.serialize('json', BackupService._acme_records())),
         }
 
         if include_audit_logs:
@@ -107,6 +109,43 @@ class BackupService:
         archive.extend(payload)
 
         return bytes(archive)
+
+    @staticmethod
+    def _acme_records() -> list:
+        """ACME settings, keys and clients, in an order that can be loaded back."""
+        from acme.models import Account, EnrollmentKey, Issuer, Order
+        return [
+            *Issuer.objects.all(),
+            *EnrollmentKey.objects.all(),
+            *Account.objects.all(),
+            # Only the ones that say which client a certificate belongs to.
+            *Order.objects.filter(certificate__isnull=False),
+        ]
+
+    @staticmethod
+    def _restore_acme(records: list, mode: str) -> dict:
+        """
+        Load ACME records back. Runs after the CAs and certificates they point to.
+
+        Replacing has already removed the existing ones, along with the CAs they belonged to.
+        """
+        from acme.models import Account, Issuer
+        counts = {'created': 0, 'skipped': 0}
+        for loaded in serializers.deserialize('json', json.dumps(records), ignorenonexistent=True):
+            record = loaded.object
+            model = type(record)
+            clash = model.objects.filter(pk=record.pk).exists()
+            # The same thing under another key: this CA's settings, or this client.
+            if isinstance(record, Issuer):
+                clash = clash or Issuer.objects.filter(ca_id=record.ca_id).exists()
+            if isinstance(record, Account):
+                clash = clash or Account.objects.filter(issuer_id=record.issuer_id, thumbprint=record.thumbprint).exists()
+            if clash:
+                counts['skipped'] += 1
+                continue
+            loaded.save()
+            counts['created'] += 1
+        return counts
 
     @staticmethod
     def _encrypt(data: bytes, password: str) -> bytes:
@@ -282,7 +321,11 @@ class BackupService:
         if mode == 'replace':
             # Delete existing data (preserve User references)
             Certificate.objects.all().delete()
-            CertificateAuthority.objects.all().delete()
+            # Intermediates before the CAs that signed them, which cannot be deleted while
+            # they still have any.
+            while CertificateAuthority.objects.exists():
+                parents = CertificateAuthority.objects.filter(parent__isnull=False).values('parent_id')
+                CertificateAuthority.objects.exclude(id__in=parents).delete()
             CertificateProfile.objects.filter(is_builtin=False).delete()
             AppSettings.objects.all().delete()
 
@@ -369,6 +412,8 @@ class BackupService:
             profile.created_by_id = created_by_id
             profile.save()
             summary['certificate_profiles']['created'] += 1
+
+        summary['acme'] = BackupService._restore_acme(data.get('acme', []), mode)
 
         # Restore app settings
         if data.get('app_settings'):

@@ -1,0 +1,103 @@
+{% extends 'base.html' %}
+
+{% block title %}Enrollment Key Created{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl">
+  <div class="mb-6">
+    <h1 class="text-2xl font-semibold text-slate-900">Enrollment Key Created</h1>
+    <p class="mt-1 text-sm text-slate-600">Save the secret now. It is not shown again.</p>
+  </div>
+
+  <div class="card border-green-200">
+    <div class="card-header bg-green-50">
+      <h2 class="text-lg font-medium text-green-900">{{ key.name }}</h2>
+    </div>
+    <div class="card-body space-y-4">
+      {% include 'acme/_copy_field.html' with label='Directory URL' value=directory id='acme-directory' %}
+      {% include 'acme/_copy_field.html' with label='Key ID' value=key.key_id id='acme-key-id' %}
+      {% include 'acme/_copy_field.html' with label='Secret (HMAC key)' value=secret id='acme-secret' %}
+      <p class="text-sm text-slate-600">
+        Allowed names: {% for name in key.allowed_names %}<code class="bg-slate-100 px-1 rounded">{{ name }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}
+      </p>
+    </div>
+  </div>
+
+  <div class="card mt-6">
+    <div class="card-header">
+      <h2 class="text-lg font-medium text-slate-900">Set up a client</h2>
+    </div>
+    <div class="card-body space-y-5 text-sm text-slate-700">
+      <p>
+        <span class="font-medium text-slate-900">First, make the machine trust your root CA,</span> or it will
+        refuse to talk to Pemly. Install it from the
+        <a href="{% url 'core:trust_portal' pk=root.id %}" class="text-blue-600 hover:underline" target="_blank" rel="noopener">trust page for {{ root.name }}</a>.
+      </p>
+      <p>
+        Pemly then checks that the machine controls each name. It connects to the name on port 80, so
+        the machine must be reachable from this server. For a wildcard, or a machine Pemly cannot reach,
+        use the client's DNS method instead.
+      </p>
+
+      <div>
+        <h3 class="font-medium text-slate-900">certbot</h3>
+        <pre class="mt-2 p-3 rounded-lg bg-slate-900 text-slate-100 text-xs overflow-x-auto">sudo certbot certonly --standalone \
+  --server {{ directory }} \
+  --eab-kid {{ key.key_id }} \
+  --eab-hmac-key {{ secret }} \
+  -d {{ example }}</pre>
+        <p class="mt-1 text-xs text-slate-500">If certbot reports a certificate error, it is not using the system's trusted certificates: put <code>REQUESTS_CA_BUNDLE=/path/to/root.pem</code> in front.</p>
+      </div>
+
+      <div>
+        <h3 class="font-medium text-slate-900">Caddy</h3>
+        <pre class="mt-2 p-3 rounded-lg bg-slate-900 text-slate-100 text-xs overflow-x-auto">{
+    acme_ca {{ directory }}
+    acme_eab {
+        key_id {{ key.key_id }}
+        mac_key {{ secret }}
+    }
+}
+
+{{ example }} {
+    respond "It works"
+}</pre>
+      </div>
+
+      <div>
+        <h3 class="font-medium text-slate-900">acme.sh</h3>
+        <pre class="mt-2 p-3 rounded-lg bg-slate-900 text-slate-100 text-xs overflow-x-auto">acme.sh --register-account \
+  --server {{ directory }} \
+  --eab-kid {{ key.key_id }} \
+  --eab-hmac-key {{ secret }}
+
+acme.sh --issue --standalone \
+  --server {{ directory }} \
+  -d {{ example }}</pre>
+      </div>
+
+      <p>Other clients need the same three values: the directory URL, and the key ID and secret as the "external account binding".</p>
+    </div>
+  </div>
+
+  <div class="mt-6 flex justify-end">
+    <a href="{% url 'acme:manage' %}" class="btn-primary">Done</a>
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('[data-copy-from]').forEach(function(button) {
+  button.addEventListener('click', async function() {
+    const input = document.getElementById(button.dataset.copyFrom);
+    try {
+      await navigator.clipboard.writeText(input.value);
+      button.textContent = 'Copied!';
+    } catch (error) {
+      input.select();
+      button.textContent = 'Press Ctrl+C or Cmd+C';
+    }
+    setTimeout(function() { button.textContent = 'Copy'; }, 2000);
+  });
+});
+</script>
+{% endblock %}

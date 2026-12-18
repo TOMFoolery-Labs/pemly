@@ -1,0 +1,206 @@
+{% extends 'base.html' %}
+
+{% block title %}ACME{% endblock %}
+
+{% block content %}
+<div class="mb-8">
+  <h1 class="text-2xl font-semibold text-slate-900">ACME</h1>
+  <p class="mt-1 text-sm text-slate-500">
+    Lets servers get and renew their own certificates, using certbot, Caddy, acme.sh, cert-manager and similar clients.
+  </p>
+</div>
+
+<div class="card mb-6">
+  <div class="card-header">
+    <h2 class="text-lg font-medium text-slate-900">Certificate Authorities</h2>
+  </div>
+  <div class="card-body p-0">
+    {% if authorities %}
+    <table class="min-w-full divide-y divide-slate-200">
+      <thead class="bg-slate-50">
+        <tr>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Certificate authority</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">ACME</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Settings</th>
+        </tr>
+      </thead>
+      <tbody class="bg-white divide-y divide-slate-200">
+        {% for row in authorities %}
+        <tr>
+          <td class="px-6 py-4 align-top">
+            <div class="text-sm font-medium text-slate-900">{{ row.ca.name }}</div>
+            <div class="text-sm text-slate-500">{{ row.ca.get_ca_type_display }}</div>
+            {% if row.ca.is_root %}
+            <p class="mt-2 text-sm text-amber-700 max-w-sm">
+              This is a root. Issue from an intermediate if you can: if something goes wrong you can
+              revoke it without replacing the root on every device.
+            </p>
+            {% endif %}
+            {% if not row.ca.can_sign %}
+            <p class="mt-2 text-sm text-red-600">Cannot sign at the moment, so clients are being turned away.</p>
+            {% endif %}
+          </td>
+          <td class="px-6 py-4 align-top">
+            {% if row.enabled %}<span class="badge-success">On</span>{% else %}<span class="badge-neutral">Off</span>{% endif %}
+            {% if row.enabled %}
+            <div class="mt-2 text-xs text-slate-500">Directory URL, which clients are given</div>
+            <div class="flex items-center gap-2">
+              <code class="text-xs bg-slate-100 px-2 py-1 rounded break-all">{{ row.directory }}</code>
+              <button type="button" class="btn-secondary btn-sm" data-copy="{{ row.directory }}">Copy</button>
+            </div>
+            {% endif %}
+          </td>
+          <td class="px-6 py-4 align-top">
+            <form method="post" action="{% url 'acme:issuer-update' ca_id=row.ca.id %}" class="flex flex-wrap items-end gap-3">
+              {% csrf_token %}
+              <label class="flex items-center gap-2 text-sm text-slate-900 pb-2">
+                <input type="checkbox" name="enabled" class="h-4 w-4 text-blue-600 border-slate-300 rounded" {% if row.enabled %}checked{% endif %}>
+                On
+              </label>
+              <label class="text-sm text-slate-700">
+                Certificates valid for (days)
+                <input type="number" name="validity_days" value="{{ row.validity_days }}" min="1" max="{{ max_validity_days }}"
+                       class="form-input mt-1 block w-32 px-3 py-2 border border-slate-300 rounded-lg">
+              </label>
+              <button type="submit" class="btn-secondary">Save</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="p-6 text-sm text-slate-500">Create a certificate authority first.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mb-6">
+  <div class="card-header flex items-center justify-between">
+    <div>
+      <h2 class="text-lg font-medium text-slate-900">Enrollment Keys</h2>
+      <p class="mt-1 text-sm text-slate-500">A client registers with one of these. It decides which names the client may ask for.</p>
+    </div>
+    {% if any_enabled %}<a href="{% url 'acme:key-create' %}" class="btn-primary">Create Enrollment Key</a>{% endif %}
+  </div>
+  <div class="card-body p-0">
+    {% if keys %}
+    <table class="min-w-full divide-y divide-slate-200">
+      <thead class="bg-slate-50">
+        <tr>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Name</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Allowed names</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Clients</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Status</th>
+          <th class="px-6 py-3"></th>
+        </tr>
+      </thead>
+      <tbody class="bg-white divide-y divide-slate-200">
+        {% for key in keys %}
+        <tr>
+          <td class="px-6 py-4 align-top">
+            <div class="text-sm font-medium text-slate-900">{{ key.name }}</div>
+            <div class="text-sm text-slate-500">{{ key.issuer.ca.name }}</div>
+            <div class="text-xs text-slate-500">Created {{ key.created_at|date:"M d, Y" }} by {{ key.created_by.username }}</div>
+          </td>
+          <td class="px-6 py-4 align-top text-sm font-mono text-slate-900">
+            {% for name in key.allowed_names %}<div>{{ name }}</div>{% endfor %}
+          </td>
+          <td class="px-6 py-4 align-top text-sm text-slate-900">{{ key.clients }}</td>
+          <td class="px-6 py-4 align-top">
+            {% if not key.is_active %}<span class="badge-danger">Revoked</span>
+            {% elif not key.usable %}<span class="badge-warning">Expired</span>
+            {% else %}<span class="badge-success">Active</span>{% endif %}
+            {% if key.expires_at and key.usable %}<div class="mt-1 text-xs text-slate-500">Until {{ key.expires_at|date:"M d, Y" }}</div>{% endif %}
+          </td>
+          <td class="px-6 py-4 align-top text-right text-sm">
+            {% if key.is_active %}
+            <form method="post" action="{% url 'acme:key-revoke' pk=key.id %}" class="inline"
+                  onsubmit="return confirm('Revoke this key? Every client registered with it stops being able to get or renew certificates. This cannot be undone.');">
+              {% csrf_token %}
+              <button type="submit" class="text-red-600 hover:text-red-900">Revoke</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% elif any_enabled %}
+    <p class="p-6 text-sm text-slate-500">No keys yet. Clients cannot register without one.</p>
+    {% else %}
+    <p class="p-6 text-sm text-slate-500">Turn ACME on for a certificate authority above, then create a key here.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="text-lg font-medium text-slate-900">Clients</h2>
+    <p class="mt-1 text-sm text-slate-500">Each machine that has registered. Their certificates are listed with all the others, under Certificates.</p>
+  </div>
+  <div class="card-body p-0">
+    {% if clients %}
+    <table class="min-w-full divide-y divide-slate-200">
+      <thead class="bg-slate-50">
+        <tr>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Registered</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Enrollment key</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Software</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Certificates</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Last seen</th>
+          <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Status</th>
+          <th class="px-6 py-3"></th>
+        </tr>
+      </thead>
+      <tbody class="bg-white divide-y divide-slate-200">
+        {% for client in clients %}
+        <tr>
+          <td class="px-6 py-4 text-sm text-slate-900">
+            {{ client.created_at|date:"M d, Y" }}
+            <div class="text-xs text-slate-500">from {{ client.created_ip|default:"an unknown address" }}</div>
+          </td>
+          <td class="px-6 py-4 text-sm text-slate-900">{{ client.key.name }}</td>
+          <td class="px-6 py-4 text-sm text-slate-600 max-w-xs truncate" title="{{ client.user_agent }}">{{ client.user_agent|default:"Unknown"|truncatechars:40 }}</td>
+          <td class="px-6 py-4 text-sm text-slate-900">{{ client.certificates }}</td>
+          <td class="px-6 py-4 text-sm text-slate-600">
+            {% if client.last_used_at %}{{ client.last_used_at|timesince }} ago{% else %}Never{% endif %}
+          </td>
+          <td class="px-6 py-4">
+            {% if client.status != 'valid' %}<span class="badge-danger">{{ client.get_status_display }}</span>
+            {% elif not client.key.usable %}<span class="badge-warning">Key no longer active</span>
+            {% else %}<span class="badge-success">Active</span>{% endif %}
+          </td>
+          <td class="px-6 py-4 text-right text-sm">
+            {% if client.status == 'valid' %}
+            <form method="post" action="{% url 'acme:client-revoke' pk=client.id %}" class="inline"
+                  onsubmit="return confirm('Stop this client from getting or renewing certificates? The certificates it already has stay valid until you revoke them.');">
+              {% csrf_token %}
+              <button type="submit" class="text-red-600 hover:text-red-900">Revoke</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="p-6 text-sm text-slate-500">No client has registered yet.</p>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+document.querySelectorAll('[data-copy]').forEach(function(button) {
+  button.addEventListener('click', async function() {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      button.textContent = 'Copied!';
+    } catch (error) {
+      button.textContent = 'Copy it by hand';
+    }
+    setTimeout(function() { button.textContent = 'Copy'; }, 2000);
+  });
+});
+</script>
+{% endblock %}
